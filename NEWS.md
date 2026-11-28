@@ -1,5 +1,45 @@
 # zzedc (development version)
 
+## Monitoring plans: risk indicator runs (Phase 2, first part)
+
+* **`ri_run()` evaluates the indicators of the monitoring-plan version
+  in effect.** It writes the run, one result per indicator and grain
+  level, and a `RISK_INDICATOR_RUN` audit record in one transaction.
+  The engine applies each indicator's thresholds:
+  - `insufficient` below the minimum denominator or with no data;
+  - otherwise `alert`, `warning`, or `within`;
+  - a value on a threshold takes the worse status, in the indicator's
+    direction.
+  `ri_results()` and `ri_runs()` read them back.
+* **Every run records what it saw:** the plan version and its spec
+  hash, the window end (`as_of`), and the last audit record at the
+  start of the run.
+* **Indicator types are registered** with `ri_register()` and listed
+  by `ri_registry()`. Two built-ins: `missing_field_rate` (a form's
+  complete entries with a field blank or missing) and
+  `correction_rate` (applied corrections per complete entry). Both
+  count complete entries only, and a double-entered form once, as the
+  reports do.
+* **Site-level results** put entries whose subject has no recorded
+  site under `(no site)`, so the site rows add up to the study.
+* **Indicators by treatment arm are not computed** in a run, and
+  nothing is stored for them (design Section 7.7). The run counts
+  them as restricted.
+* **Errors do not stop a run.** An indicator type that is not
+  registered, or a computation that fails, gives a result with status
+  `error` and its message; the other indicators still run.
+* **Definitions come from the signed plan.** They are read from the
+  spec of the plan version in effect, not copied into a table. Each
+  has a key made of its risk, type, parameters, grain, and window, so
+  an amendment that changes only a threshold keeps the key.
+* **Not yet:**
+  - threshold breaches and their review workflow;
+  - the monitoring dashboard;
+  - the remaining built-ins and the generic templates;
+  - the study's own indicators file (`dsm.indicators_file`);
+  - checking indicator names against the registry when a plan is
+    validated.
+
 ## Subjects and sites: a subject's site is recorded at enrollment
 
 * **A subject's first data entry now enrolls them.** In the same
