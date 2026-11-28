@@ -1,6 +1,6 @@
 # zzedc (development version)
 
-## Monitoring plans: risk indicator runs (Phase 2, first part)
+## Monitoring plans: risk indicator runs and breaches (Phase 2)
 
 * **`ri_run()` evaluates the indicators of the monitoring-plan version
   in effect.** It writes the run, one result per indicator and grain
@@ -32,9 +32,32 @@
   spec of the plan version in effect, not copied into a table. Each
   has a key made of its risk, type, parameters, grain, and window, so
   an amendment that changes only a threshold keeps the key.
+* **Threshold breaches.** A result at `warning` or `alert` opens a
+  breach for its indicator and grain level, in the same transaction
+  as the run. While a breach is open, later results do not open
+  another; a result that moves from `warning` to `alert` escalates
+  it. A result back within the thresholds does not close it; only a
+  review does. After a breach is closed, a new result past a
+  threshold opens a new one.
+* **Breach review** with `ri_breach_update()`: `open` to
+  `acknowledged` or `not_actionable`; `acknowledged` to
+  `action_taken` or `not_actionable`; either of those to `closed`.
+  - Only a user holding the indicator's `review_role`, or `pi`, may
+    move a breach; with no `review_role`, only `pi`.
+  - `action_taken` and `not_actionable` need a note; closing needs a
+    resolution and the reviewer's own `REVIEWED_BY` signature on the
+    breach, which can be used once.
+  - The signature binds to the breach row, not to the resolution
+    text, which is kept in the closing event.
+* **Breaches are append-only.** A breach row is written once; its
+  state and severity come from its events (`ri_breach_events()`).
+  Each event writes a `RISK_THRESHOLD_BREACH` audit record in the
+  same transaction. `ri_breaches()` lists a study's breaches with
+  their current state.
+* **Breaches whose indicator a stopping rule names are flagged**
+  (`stopping_rule`). zzedc takes no action on the study for them.
 * **Not yet:**
-  - threshold breaches and their review workflow;
-  - the monitoring dashboard;
+  - the monitoring dashboard and its overdue-review warnings;
   - the remaining built-ins and the generic templates;
   - the study's own indicators file (`dsm.indicators_file`);
   - checking indicator names against the registry when a plan is

@@ -1,8 +1,9 @@
-# Risk indicator engine (Phase 2, slice 1 of
+# Risk indicator engine (Phase 2, slices 1 and 2 of
 # docs/nih-dsm-monitoring-plan-design-2026-11-23.md, Section 7):
-# the indicator registry, threshold statuses, runs and results, and the
-# first two built-in indicators. Breaches, the dashboard, templates,
-# and the study indicators file come in later slices.
+# the indicator registry, threshold statuses, runs and results, the
+# first two built-in indicators, and breaches with their review. The
+# dashboard, templates, and the study indicators file come in later
+# slices.
 #
 # Indicator definitions are read from the signed spec of the plan
 # version in effect rather than copied into a table of their own: plan
@@ -193,9 +194,10 @@ ri_registry <- function() {
 
 #' Add the Risk Indicator Tables to a Study Database
 #'
-#' Idempotent. Creates `ri_runs` and `ri_results`. Both are
-#' append-only: a run is written once, with its final status, after
-#' every indicator has been computed. Also creates the monitoring-plan
+#' Idempotent. Creates `ri_runs`, `ri_results`, `ri_breaches`, and
+#' `ri_breach_events`. All four are append-only: a run is written once,
+#' with its final status, after every indicator has been computed, and
+#' a breach changes state only by a new event. Also creates the monitoring-plan
 #' tables ([migrate_add_dsm_tables()]), which brings the audit trail's
 #' event types up to date.
 #'
@@ -271,6 +273,57 @@ migrate_add_ri_tables <- function(conn, adapter = NULL) {
 
   DBI::dbExecute(conn, "
     CREATE INDEX IF NOT EXISTS idx_ri_results_run ON ri_results(run_id)
+  ")
+
+  # A breach row is written once, when the breach opens; its state and
+  # severity are read from its events, which are only ever appended.
+  adapter$prepare_auto_increment(conn, "ri_breaches", "breach_id")
+  DBI::dbExecute(conn, sprintf("
+    CREATE TABLE IF NOT EXISTS ri_breaches (
+      breach_id %s,
+      study_id %s NOT NULL,
+      def_key %s NOT NULL,
+      risk_id %s NOT NULL,
+      ri_type %s NOT NULL,
+      grain %s NOT NULL,
+      grain_key %s NOT NULL,
+      opened_run_id %s NOT NULL REFERENCES ri_runs(run_id),
+      first_result_id %s NOT NULL REFERENCES ri_results(result_id),
+      opened_at %s NOT NULL,
+      review_role %s,
+      stopping_rule %s NOT NULL
+    )
+  ", adapter$auto_increment_column("ri_breaches", "breach_id"),
+     text_type, text_type, text_type, text_type, text_type, text_type,
+     int_type, int_type, text_type, text_type, int_type))
+
+  adapter$prepare_auto_increment(conn, "ri_breach_events", "event_id")
+  DBI::dbExecute(conn, sprintf("
+    CREATE TABLE IF NOT EXISTS ri_breach_events (
+      event_id %s,
+      breach_id %s NOT NULL REFERENCES ri_breaches(breach_id),
+      event_type %s NOT NULL,
+      from_state %s,
+      to_state %s NOT NULL,
+      severity %s NOT NULL,
+      run_id %s,
+      result_id %s,
+      user_id %s NOT NULL,
+      event_at %s NOT NULL,
+      note %s,
+      signature_code %s
+    )
+  ", adapter$auto_increment_column("ri_breach_events", "event_id"),
+     int_type, text_type, text_type, text_type, text_type, int_type,
+     int_type, text_type, text_type, text_type, text_type))
+
+  DBI::dbExecute(conn, "
+    CREATE INDEX IF NOT EXISTS idx_ri_breaches_key
+    ON ri_breaches(study_id, def_key, grain_key)
+  ")
+  DBI::dbExecute(conn, "
+    CREATE INDEX IF NOT EXISTS idx_ri_breach_events_breach
+    ON ri_breach_events(breach_id)
   ")
   invisible(TRUE)
 }
@@ -366,6 +419,13 @@ migrate_add_ri_tables <- function(conn, adapter = NULL) {
 #' Definitions with grain `arm` are not computed and not stored (design
 #' Section 7.7); the run counts them in `n_restricted`.
 #'
+#' A result at `warning` or `alert` opens a breach for its definition
+#' and grain key, unless one is already open (not `closed`): a result
+#' then escalates the open breach from `warning` to `alert`, or leaves
+#' it unchanged. A later result back within the thresholds does not
+#' close a breach; only a review does ([ri_breach_update()]). Breaches
+#' are opened in the same transaction as the run.
+#'
 #' The plan is the version in effect when the run executes; `as_of`
 #' sets the end of each indicator's window, not the plan version used.
 #' Data are not filtered by `study_id`, which only selects the plan: a
@@ -376,9 +436,9 @@ migrate_add_ri_tables <- function(conn, adapter = NULL) {
 #' @param as_of End of the evaluation window (`POSIXct`, or a string
 #'   read as UTC). Defaults to now.
 #' @param user_id The user running the indicators.
-#' @return `list(success = TRUE, run_id, status, results)` or
-#'   `list(success = FALSE, error)`. `status` is `completed` or
-#'   `completed_with_errors`.
+#' @return `list(success = TRUE, run_id, status, breaches_opened,
+#'   breaches_escalated, results)` or `list(success = FALSE, error)`.
+#'   `status` is `completed` or `completed_with_errors`.
 #' @export
 ri_run <- function(conn, study_id, as_of = Sys.time(), user_id) {
   tryCatch({
@@ -416,7 +476,11 @@ ri_run <- function(conn, study_id, as_of = Sys.time(), user_id) {
     status <- if (n_errors > 0) "completed_with_errors" else "completed"
     finished_at <- .ri_ts(Sys.time())
 
-    run_id <- .with_db_transaction(conn, function(c) {
+    stop_types <- unlist(lapply(spec$stopping_rules %||% list(),
+                                function(s) s$indicator))
+
+    written <- .with_db_transaction(conn, function(c) {
+      .lock_dsm_study(c, study_id)
       run_id <- DBI::dbGetQuery(c, "
         INSERT INTO ri_runs (
           study_id, plan_id, plan_version, spec_hash, as_of, started_by,
@@ -430,16 +494,18 @@ ri_run <- function(conn, study_id, as_of = Sys.time(), user_id) {
         NA_character_, status, length(defs), n_errors, sum(restricted)
       ))$id[1]
 
+      result_ids <- integer(0)
       if (!is.null(results)) {
         for (i in seq_len(nrow(results))) {
           r <- results[i, ]
-          DBI::dbExecute(c, "
+          result_ids[i] <- DBI::dbGetQuery(c, "
             INSERT INTO ri_results (
               run_id, def_key, risk_id, ri_type, grain, grain_key,
               numerator, denominator, value, status, direction, warning,
               alert, min_denominator, window_start, window_end, message
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          ", params = unname(as.list(c(list(run_id), as.list(r)))))
+            RETURNING result_id AS id
+          ", params = unname(as.list(c(list(run_id), as.list(r)))))$id[1]
         }
       }
 
@@ -458,10 +524,17 @@ ri_run <- function(conn, study_id, as_of = Sys.time(), user_id) {
           status_counts = counts)),
         user_id = user_id
       )
-      run_id
+
+      breach_counts <- .ri_open_breaches(
+        c, study_id, run_id, results, result_ids, defs, stop_types,
+        user_id, finished_at)
+      c(list(run_id = run_id), breach_counts)
     })
+    run_id <- written$run_id
 
     list(success = TRUE, run_id = run_id, status = status,
+         breaches_opened = written$opened,
+         breaches_escalated = written$escalated,
          results = ri_results(conn, run_id))
   }, error = function(e) {
     list(success = FALSE, error = conditionMessage(e))
@@ -504,6 +577,351 @@ ri_runs <- function(conn, study_id) {
   DBI::dbGetQuery(conn, "
     SELECT * FROM ri_runs WHERE study_id = ? ORDER BY run_id DESC
   ", params = list(study_id))
+}
+
+
+# =============================================================================
+# Breaches
+# =============================================================================
+
+.ri_severity_rank <- c(warning = 1L, alert = 2L)
+
+# Moves a reviewer can make (design Section 7.5). `acknowledged` may
+# also be judged not actionable, which the design's diagram leaves out
+# but which a reviewer needs once a breach has been looked into.
+.ri_breach_moves <- list(
+  open = c("acknowledged", "not_actionable"),
+  acknowledged = c("action_taken", "not_actionable"),
+  action_taken = "closed",
+  not_actionable = "closed",
+  closed = character(0)
+)
+
+
+#' Append One Breach Event and Its Audit Record (internal)
+#'
+#' @param conn A DBI connection, inside a transaction.
+#' @param breach_id,event_type,from_state,to_state,severity,run_id,result_id,user_id,at,note,signature_code
+#'   Event content.
+#' @return The new `event_id`.
+#' @keywords internal
+.ri_insert_breach_event <- function(conn, breach_id, event_type, from_state,
+                                    to_state, severity, user_id, at,
+                                    run_id = NULL, result_id = NULL,
+                                    note = NULL, signature_code = NULL) {
+  na_chr <- function(x) if (is.null(x)) NA_character_ else as.character(x)
+  na_int <- function(x) if (is.null(x)) NA_integer_ else as.integer(x)
+  event_id <- DBI::dbGetQuery(conn, "
+    INSERT INTO ri_breach_events (
+      breach_id, event_type, from_state, to_state, severity, run_id,
+      result_id, user_id, event_at, note, signature_code
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    RETURNING event_id AS id
+  ", params = list(breach_id, event_type, na_chr(from_state), to_state,
+                   severity, na_int(run_id), na_int(result_id), user_id, at,
+                   na_chr(note), na_chr(signature_code)))$id[1]
+
+  .append_audit_record(
+    conn, event_type = "RISK_THRESHOLD_BREACH",
+    table_name = "ri_breach_events", record_id = event_id,
+    operation = sprintf("Breach %s %s: %s -> %s (%s)", breach_id, event_type,
+                        if (is.null(from_state)) "(new)" else from_state,
+                        to_state, severity),
+    details = .dsm_json(list(breach_id = breach_id, event_type = event_type,
+                             from_state = from_state, to_state = to_state,
+                             severity = severity, run_id = run_id,
+                             result_id = result_id,
+                             signature_code = signature_code)),
+    user_id = user_id
+  )
+  event_id
+}
+
+
+#' Current State of Breaches (internal)
+#'
+#' @param conn A DBI connection or pool.
+#' @param breach_ids Breach ids.
+#' @return A data frame with `breach_id`, `state`, `severity`,
+#'   `last_event_at`, `closed_at`, and `resolution`, one row per breach
+#'   that has events.
+#' @keywords internal
+.ri_breach_current <- function(conn, breach_ids) {
+  empty <- data.frame(breach_id = integer(0), state = character(0),
+                      severity = character(0), last_event_at = character(0),
+                      closed_at = character(0), resolution = character(0))
+  if (length(breach_ids) == 0) return(empty)
+  ev <- DBI::dbGetQuery(conn, sprintf("
+    SELECT breach_id, event_id, to_state, severity, event_at, note
+    FROM ri_breach_events WHERE breach_id IN (%s) ORDER BY event_id
+  ", paste(rep("?", length(breach_ids)), collapse = ", ")),
+    params = as.list(as.integer(breach_ids)))
+  if (nrow(ev) == 0) return(empty)
+  do.call(rbind, lapply(split(ev, ev$breach_id), function(e) {
+    last <- e[nrow(e), ]
+    closed <- last$to_state == "closed"
+    data.frame(breach_id = last$breach_id, state = last$to_state,
+               severity = last$severity, last_event_at = last$event_at,
+               closed_at = if (closed) last$event_at else NA_character_,
+               resolution = if (closed) last$note else NA_character_)
+  }))
+}
+
+
+#' Open or Escalate Breaches From a Run's Results (internal)
+#'
+#' Runs inside the run's transaction, after its results are written.
+#'
+#' @param conn A DBI connection, inside a transaction.
+#' @param study_id,run_id The run.
+#' @param results The run's result rows, or `NULL`.
+#' @param result_ids Their `result_id`s, in the same order.
+#' @param defs The definitions from `.ri_definitions()`.
+#' @param stop_types Indicator types named by the plan's stopping rules.
+#' @param user_id The user running the indicators.
+#' @param at Timestamp for the events.
+#' @return `list(opened, escalated)` counts.
+#' @keywords internal
+.ri_open_breaches <- function(conn, study_id, run_id, results, result_ids,
+                              defs, stop_types, user_id, at) {
+  counts <- list(opened = 0L, escalated = 0L)
+  if (is.null(results)) return(counts)
+  hits <- which(results$status %in% names(.ri_severity_rank) &
+                  !is.na(results$grain_key))
+  if (length(hits) == 0) return(counts)
+  def_by_key <- stats::setNames(defs, vapply(defs, `[[`, "", "def_key"))
+
+  for (i in hits) {
+    r <- results[i, ]
+    open <- DBI::dbGetQuery(conn, "
+      SELECT breach_id FROM ri_breaches
+      WHERE study_id = ? AND def_key = ? AND grain_key = ?
+      ORDER BY breach_id
+    ", params = list(study_id, r$def_key, r$grain_key))$breach_id
+    cur <- .ri_breach_current(conn, open)
+    cur <- cur[cur$state != "closed", , drop = FALSE]
+
+    if (nrow(cur) == 0) {
+      def <- def_by_key[[r$def_key]]
+      breach_id <- DBI::dbGetQuery(conn, "
+        INSERT INTO ri_breaches (
+          study_id, def_key, risk_id, ri_type, grain, grain_key,
+          opened_run_id, first_result_id, opened_at, review_role,
+          stopping_rule
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        RETURNING breach_id AS id
+      ", params = list(
+        study_id, r$def_key, r$risk_id, r$ri_type, r$grain, r$grain_key,
+        run_id, result_ids[i], at,
+        if (is.null(def$review_role)) NA_character_ else def$review_role,
+        as.integer(r$ri_type %in% stop_types)
+      ))$id[1]
+      .ri_insert_breach_event(conn, breach_id, "opened", NULL, "open",
+                              r$status, user_id, at, run_id = run_id,
+                              result_id = result_ids[i])
+      counts$opened <- counts$opened + 1L
+    } else {
+      b <- cur[nrow(cur), ]
+      if (.ri_severity_rank[[r$status]] > .ri_severity_rank[[b$severity]]) {
+        .ri_insert_breach_event(conn, b$breach_id, "escalated", b$state,
+                                b$state, r$status, user_id, at,
+                                run_id = run_id, result_id = result_ids[i])
+        counts$escalated <- counts$escalated + 1L
+      }
+    }
+  }
+  counts
+}
+
+
+#' Breaches of a Study
+#'
+#' @param conn A DBI connection or pool.
+#' @param study_id The study.
+#' @param state Optional state or states to keep (`open`,
+#'   `acknowledged`, `action_taken`, `not_actionable`, `closed`).
+#' @return A data frame, most recent first: the breach columns plus its
+#'   current `state`, `severity`, `last_event_at`, `closed_at`, and
+#'   `resolution` (empty when there are none or the tables do not
+#'   exist).
+#' @export
+ri_breaches <- function(conn, study_id, state = NULL) {
+  if (!isTRUE(tryCatch(DBI::dbExistsTable(conn, "ri_breaches"),
+                       error = function(e) FALSE))) {
+    return(data.frame(breach_id = integer(0), study_id = character(0),
+                      state = character(0), severity = character(0)))
+  }
+  b <- DBI::dbGetQuery(conn, "
+    SELECT * FROM ri_breaches WHERE study_id = ? ORDER BY breach_id DESC
+  ", params = list(study_id))
+  cur <- .ri_breach_current(conn, b$breach_id)
+  out <- merge(b, cur, by = "breach_id", all.x = TRUE, sort = FALSE)
+  out <- out[order(-out$breach_id), , drop = FALSE]
+  if (!is.null(state)) out <- out[out$state %in% state, , drop = FALSE]
+  rownames(out) <- NULL
+  out
+}
+
+
+#' Events of One Breach
+#'
+#' @param conn A DBI connection or pool.
+#' @param breach_id The breach.
+#' @return A data frame of its events, oldest first.
+#' @export
+ri_breach_events <- function(conn, breach_id) {
+  if (!isTRUE(tryCatch(DBI::dbExistsTable(conn, "ri_breach_events"),
+                       error = function(e) FALSE))) {
+    return(data.frame(event_id = integer(0), breach_id = integer(0),
+                      to_state = character(0)))
+  }
+  DBI::dbGetQuery(conn, "
+    SELECT * FROM ri_breach_events WHERE breach_id = ? ORDER BY event_id
+  ", params = list(breach_id))
+}
+
+
+#' Check a Signature Presented to Close a Breach (internal)
+#'
+#' The signature must exist, be valid, be a `REVIEWED_BY` signature on
+#' this breach's row by the user closing it, still match the row, and
+#' not have been used before.
+#'
+#' @param conn A DBI connection, inside a transaction.
+#' @param signature_code The code from [apply_electronic_signature()].
+#' @param breach_id The breach.
+#' @param user_id The user closing it.
+#' @return `invisible(TRUE)`; stops with a message otherwise.
+#' @keywords internal
+.ri_check_breach_signature <- function(conn, signature_code, breach_id,
+                                       user_id) {
+  if (is.null(signature_code) || !nzchar(signature_code)) {
+    stop("Closing a breach needs an electronic signature (REVIEWED_BY) ",
+         "on the breach")
+  }
+  sig <- if (DBI::dbExistsTable(conn, "electronic_signatures")) {
+    DBI::dbGetQuery(conn, "
+      SELECT * FROM electronic_signatures WHERE signature_code = ?
+    ", params = list(signature_code))
+  } else {
+    data.frame()
+  }
+  if (nrow(sig) == 0) stop("Signature ", signature_code, " not found")
+  if (!isTRUE(as.logical(as.integer(sig$is_valid[1])))) {
+    stop("Signature ", signature_code, " has been invalidated")
+  }
+  if (!identical(sig$table_name[1], "ri_breaches") ||
+      !identical(as.character(sig$record_id[1]), as.character(breach_id))) {
+    stop("Signature ", signature_code, " is not on breach ", breach_id)
+  }
+  if (!identical(sig$signature_meaning[1], "REVIEWED_BY")) {
+    stop("Signature ", signature_code, " has meaning ",
+         sig$signature_meaning[1], ", not REVIEWED_BY")
+  }
+  if (!identical(as.character(sig$signer_user_id[1]), user_id)) {
+    stop("Signature ", signature_code, " was applied by ",
+         sig$signer_user_id[1], ", not by ", user_id)
+  }
+  if (!identical(compute_record_hash(conn, "ri_breaches", breach_id),
+                 sig$record_hash[1])) {
+    stop("Breach ", breach_id, " has changed since it was signed")
+  }
+  used <- DBI::dbGetQuery(conn, "
+    SELECT COUNT(*) AS n FROM ri_breach_events WHERE signature_code = ?
+  ", params = list(signature_code))$n[1]
+  if (used > 0) stop("Signature ", signature_code, " has already been used")
+  invisible(TRUE)
+}
+
+
+#' Move a Breach Through Its Review
+#'
+#' Allowed moves (design Section 7.5): `open` -> `acknowledged` or
+#' `not_actionable`; `acknowledged` -> `action_taken` or
+#' `not_actionable`; `action_taken` or `not_actionable` -> `closed`.
+#'
+#' Every move is made by a user whose role is the definition's
+#' `review_role`, recorded when the breach opened, or `pi`; with no
+#' `review_role`, only `pi`. `action_taken` and `not_actionable` need a
+#' `note` saying what was done or why nothing was. Closing needs a
+#' `note`, which is the resolution, and a `REVIEWED_BY` signature on the
+#' breach (table `ri_breaches`, record `breach_id`) applied by the same
+#' user. The signature binds to the breach row, which does not change,
+#' not to the resolution text: the text is held in the closing event,
+#' written in the same transaction with the signature code and its own
+#' audit record.
+#'
+#' zzedc takes no action on the study for a breach, including one whose
+#' indicator a stopping rule names (`stopping_rule` in [ri_breaches()]).
+#'
+#' @param conn A DBI connection or pool.
+#' @param breach_id The breach.
+#' @param to_state Target state.
+#' @param user_id The user making the move (`edc_users.user_id`).
+#' @param note Free text; required as described above.
+#' @param signature_code Signature code, to close.
+#' @return `list(success = TRUE, breach_id, state)` or
+#'   `list(success = FALSE, error)`.
+#' @export
+ri_breach_update <- function(conn, breach_id, to_state, user_id, note = NULL,
+                             signature_code = NULL) {
+  # Evaluated before the transaction opens; see dsm_transition().
+  force(note)
+  force(signature_code)
+  tryCatch({
+    if (!isTRUE(tryCatch(DBI::dbExistsTable(conn, "ri_breaches"),
+                         error = function(e) FALSE))) {
+      stop("This database has no breaches")
+    }
+    if (!isTRUE(to_state %in% names(.ri_breach_moves))) {
+      stop("Unknown breach state: ", to_state)
+    }
+    has_note <- !is.null(note) && nzchar(trimws(note))
+    now <- .ri_ts(Sys.time())
+
+    .with_db_transaction(conn, function(c) {
+      b <- DBI::dbGetQuery(c, "
+        SELECT breach_id, study_id, review_role FROM ri_breaches
+        WHERE breach_id = ?
+      ", params = list(breach_id))
+      if (nrow(b) == 0) stop("Breach ", breach_id, " not found")
+      .lock_dsm_study(c, b$study_id[1])
+
+      cur <- .ri_breach_current(c, breach_id)
+      from <- cur$state[1]
+      if (!to_state %in% .ri_breach_moves[[from]]) {
+        stop("A breach cannot move from ", from, " to ", to_state)
+      }
+
+      allowed <- c(if (!is.na(b$review_role[1])) b$review_role[1], "pi")
+      role <- DBI::dbGetQuery(c, "
+        SELECT role FROM edc_users WHERE user_id = ?
+      ", params = list(user_id))$role
+      if (length(role) == 0 || !.normalize_role_name(role[1]) %in%
+            .normalize_role_name(allowed)) {
+        stop("Only a user with role ", paste(allowed, collapse = " or "),
+             " may review this breach")
+      }
+
+      if (to_state %in% c("action_taken", "not_actionable", "closed") &&
+            !has_note) {
+        stop(if (to_state == "closed") "Closing a breach needs a resolution"
+             else paste0("Moving a breach to ", to_state, " needs a note"))
+      }
+      if (to_state == "closed") {
+        .ri_check_breach_signature(c, signature_code, breach_id, user_id)
+      } else if (!is.null(signature_code)) {
+        stop("A signature is used only to close a breach")
+      }
+
+      .ri_insert_breach_event(c, breach_id, "review", from, to_state,
+                              cur$severity[1], user_id, now, note = note,
+                              signature_code = signature_code)
+    })
+    list(success = TRUE, breach_id = breach_id, state = to_state)
+  }, error = function(e) {
+    list(success = FALSE, error = conditionMessage(e))
+  })
 }
 
 

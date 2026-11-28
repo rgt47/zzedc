@@ -17,9 +17,8 @@ read as UTC). Defaults to now.}
 \item{user_id}{The user running the indicators.}
 }
 \value{
-\code{list(success = TRUE, run_id, status, results)} or
-\code{list(success = FALSE, error)}. \code{status} is \code{completed} or
-\code{completed_with_errors}.
+\code{list(success = TRUE, run_id, status, breaches_opened, breaches_escalated, results)} or \code{list(success = FALSE, error)}.
+\code{status} is \code{completed} or \code{completed_with_errors}.
 }
 \description{
 Evaluates every indicator definition in the monitoring-plan version
@@ -31,6 +30,13 @@ its own connection does not contend with it.
 \details{
 Definitions with grain \code{arm} are not computed and not stored (design
 Section 7.7); the run counts them in \code{n_restricted}.
+
+A result at \code{warning} or \code{alert} opens a breach for its definition
+and grain key, unless one is already open (not \code{closed}): a result
+then escalates the open breach from \code{warning} to \code{alert}, or leaves
+it unchanged. A later result back within the thresholds does not
+close a breach; only a review does (\code{\link[=ri_breach_update]{ri_breach_update()}}). Breaches
+are opened in the same transaction as the run.
 
 The plan is the version in effect when the run executes; \code{as_of}
 sets the end of each indicator's window, not the plan version used.

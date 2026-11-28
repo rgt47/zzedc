@@ -16,9 +16,10 @@ migrate_add_ri_tables(conn, adapter = NULL)
 \code{invisible(TRUE)}.
 }
 \description{
-Idempotent. Creates \code{ri_runs} and \code{ri_results}. Both are
-append-only: a run is written once, with its final status, after
-every indicator has been computed. Also creates the monitoring-plan
+Idempotent. Creates \code{ri_runs}, \code{ri_results}, \code{ri_breaches}, and
+\code{ri_breach_events}. All four are append-only: a run is written once,
+with its final status, after every indicator has been computed, and
+a breach changes state only by a new event. Also creates the monitoring-plan
 tables (\code{\link[=migrate_add_dsm_tables]{migrate_add_dsm_tables()}}), which brings the audit trail's
 event types up to date.
 }
