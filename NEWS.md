@@ -75,8 +75,27 @@
   problems. An unregistered type is a warning, not a problem, since
   a plan may name indicators monitored outside zzedc; the result and
   `dsm_import_spec()` now return `warnings`.
+* **A Monitoring tab (read-only)**, under Admin in the application:
+  - the plan version in effect, the latest run, and counts of open
+    breaches and of those at alert;
+  - one tile per indicator in the plan, colored by its worst result
+    in the latest run, with a trend line over recent runs. Indicators
+    by arm show as restricted, and those without a result as not yet
+    run;
+  - the breaches, with how long each has been at alert;
+  - the plan's lifecycle history and its amendments.
+  The latest run is the one with the latest window end (`as_of`),
+  not the last one made. Warnings appear when no run has been
+  recorded, when the latest run is older than
+  `zzedc.ri_stale_run_days` (default 31), and when an alert breach
+  has been at alert longer than `zzedc.ri_alert_open_days` (default
+  14), counted from its opening or its escalation to alert. Any
+  signed-in user can view it; it changes nothing.
 * **Not yet:**
-  - the monitoring dashboard and its overdue-review warnings;
+  - running indicators and reviewing breaches from the Monitoring
+    tab (use `ri_run()` and `ri_breach_update()`);
+  - a warning for an overdue monitoring report, since reports are
+    not produced yet;
   - the built-ins `query_aging`, `dde_discordance`, `entry_lag`, and
     `enrollment_vs_target`, and those that depend on the safety and
     deviation data (design Section 9);
