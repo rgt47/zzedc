@@ -4,14 +4,15 @@
 \alias{dsm_plan_status}
 \title{Status of a Monitoring-Plan Version}
 \usage{
-dsm_plan_status(conn, plan_id, as_of = Sys.Date())
+dsm_plan_status(conn, plan_id, as_of = .dsm_today())
 }
 \arguments{
 \item{conn}{A DBI connection or pool.}
 
 \item{plan_id}{The plan version.}
 
-\item{as_of}{Date of evaluation (default today).}
+\item{as_of}{Date of evaluation; default today in the time zone of option
+\code{zzedc.dsm_timezone} (UTC unless set).}
 }
 \value{
 A list: \code{status}, \code{submitted_on}, \code{ico_decision},

@@ -639,6 +639,28 @@ dsm_export_spec <- function(conn, plan_id, path = NULL) {
 }
 
 
+#' Today's Date in the Monitoring-Plan Time Zone (internal)
+#'
+#' Event timestamps are stored in UTC, so the default dates of the
+#' lifecycle functions are taken in one fixed zone too, rather than the
+#' server's local zone: option `zzedc.dsm_timezone`, default `"UTC"`.
+#' A study that states dates in its own civil time sets the option to
+#' an Olson name such as `"America/Los_Angeles"`.
+#'
+#' @param now The current time (for testing).
+#' @return A `Date`.
+#' @keywords internal
+.dsm_today <- function(now = Sys.time()) {
+  tz <- getOption("zzedc.dsm_timezone", "UTC")
+  if (!is.character(tz) || length(tz) != 1 || is.na(tz) ||
+      !tz %in% OlsonNames()) {
+    stop("Option zzedc.dsm_timezone must be a single Olson time zone ",
+         "name, such as \"UTC\" or \"America/Los_Angeles\"")
+  }
+  as.Date(format(now, tz = tz, "%Y-%m-%d"))
+}
+
+
 #' Day Count for Deemed Approval (internal)
 #'
 #' @param from Date the plan was received (as entered by the user).
@@ -673,12 +695,13 @@ dsm_export_spec <- function(conn, plan_id, path = NULL) {
 #'
 #' @param conn A DBI connection or pool.
 #' @param plan_id The plan version.
-#' @param as_of Date of evaluation (default today).
+#' @param as_of Date of evaluation; default today in the time zone of option
+#'   `zzedc.dsm_timezone` (UTC unless set).
 #' @return A list: `status`, `submitted_on`, `ico_decision`,
 #'   `ico_decision_on`, `in_effect_from`, `deemed_eligible`,
 #'   `deemed_eligible_on`; or `NULL` if the version does not exist.
 #' @export
-dsm_plan_status <- function(conn, plan_id, as_of = Sys.Date()) {
+dsm_plan_status <- function(conn, plan_id, as_of = .dsm_today()) {
   if (!.dsm_tables_exist(conn)) return(NULL)
   ev <- DBI::dbGetQuery(conn, "
     SELECT event_id, to_status, effective_date, ico_decision
@@ -815,13 +838,14 @@ dsm_plan_status <- function(conn, plan_id, as_of = Sys.Date()) {
 #'   or the date the plan takes effect); defaults to `as_of`.
 #' @param note Optional free text.
 #' @param signature_code Signature code, where the move needs one.
-#' @param as_of Date of evaluation (default today).
+#' @param as_of Date of evaluation; default today in the time zone of option
+#'   `zzedc.dsm_timezone` (UTC unless set).
 #' @return `list(success = TRUE, plan_id, status)` or
 #'   `list(success = FALSE, error)`.
 #' @export
 dsm_transition <- function(conn, plan_id, to_status, user_id,
                            effective_date = NULL, note = NULL,
-                           signature_code = NULL, as_of = Sys.Date()) {
+                           signature_code = NULL, as_of = .dsm_today()) {
   # Evaluate every argument before the transaction opens. An argument
   # such as signature_code = apply_electronic_signature(...)$... is
   # otherwise evaluated lazily inside the transaction, where its own
@@ -916,13 +940,14 @@ dsm_transition <- function(conn, plan_id, to_status, user_id,
 #' @param decision_date The date of the decision, as the user states it.
 #' @param user_id The user recording it.
 #' @param document_ref Optional reference to the institute's letter.
-#' @param as_of Date of evaluation (default today).
+#' @param as_of Date of evaluation; default today in the time zone of option
+#'   `zzedc.dsm_timezone` (UTC unless set).
 #' @return `list(success = TRUE, plan_id, status)` or
 #'   `list(success = FALSE, error)`.
 #' @export
 dsm_record_ico_decision <- function(conn, plan_id, decision, decision_date,
                                     user_id, document_ref = NULL,
-                                    as_of = Sys.Date()) {
+                                    as_of = .dsm_today()) {
   force(decision_date)
   force(document_ref)
   force(as_of)

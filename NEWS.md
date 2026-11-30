@@ -1,5 +1,21 @@
 # zzedc (development version)
 
+## Monitoring plans: default dates in one time zone
+
+* **The default dates of `dsm_transition()`, `dsm_record_ico_decision()`
+  and `dsm_plan_status()` no longer follow the server's local clock.**
+  `as_of`, and with it a transition's default `effective_date`, was
+  `Sys.Date()`, while the event's `event_at` is stored in UTC. On a
+  server whose local date differed from UTC's, one event could carry
+  two different days, and the deemed-approval day count and the
+  "submission date cannot be in the future" check moved with the
+  server's zone. Today is now taken in the zone of the new option
+  `zzedc.dsm_timezone`, `"UTC"` by default; a study that states its
+  dates in local civil time sets it to an Olson name such as
+  `"America/Los_Angeles"`. An unknown zone is refused. On a server
+  running in a zone other than UTC, the default date can change by
+  one day near midnight; dates passed explicitly are unchanged.
+
 ## Monitoring plans: risk indicator runs and breaches (Phase 2)
 
 * **`ri_run()` evaluates the indicators of the monitoring-plan version
