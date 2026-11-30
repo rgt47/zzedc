@@ -56,12 +56,33 @@
   their current state.
 * **Breaches whose indicator a stopping rule names are flagged**
   (`stopping_rule`). zzedc takes no action on the study for them.
+* **Three more built-ins:**
+  - `audit_integrity`: 1 if `verify_audit_integrity()` fails, else 0.
+    It checks the chain as it stands when the run executes, not as
+    of the window end. Study level only.
+  - `security_check`: 1 if the latest startup compliance check in the
+    window found storage not encrypted at rest, else 0; insufficient
+    when no check was recorded. Study level only.
+  - `unblinding_events`: emergency unblindings in the window, by
+    study or site. The value is a count; the denominator is the
+    number of subjects randomized by the window end.
+* **Indicator types declare their grains** (`ri_register(grains =)`,
+  study, site, or both). A definition with a grain its type cannot
+  compute gives an `error` result.
+* **`dsm_validate_spec()` checks indicators against the registry.**
+  For a registered type, an alert threshold less severe than the
+  warning (by the type's direction) and an unsupported grain are
+  problems. An unregistered type is a warning, not a problem, since
+  a plan may name indicators monitored outside zzedc; the result and
+  `dsm_import_spec()` now return `warnings`.
 * **Not yet:**
   - the monitoring dashboard and its overdue-review warnings;
-  - the remaining built-ins and the generic templates;
+  - the built-ins `query_aging`, `dde_discordance`, `entry_lag`, and
+    `enrollment_vs_target`, and those that depend on the safety and
+    deviation data (design Section 9);
+  - the generic templates;
   - the study's own indicators file (`dsm.indicators_file`);
-  - checking indicator names against the registry when a plan is
-    validated.
+  - checking that forms and fields a plan names exist.
 
 ## Subjects and sites: a subject's site is recorded at enrollment
 

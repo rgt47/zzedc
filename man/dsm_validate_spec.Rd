@@ -10,8 +10,8 @@ dsm_validate_spec(spec)
 \item{spec}{A spec list, or a path to a JSON or YAML file.}
 }
 \value{
-\verb{list(success = TRUE, problems = <empty data frame>)}, or
-\verb{list(success = FALSE, error = <summary>, problems = data.frame( path, message))}.
+\verb{list(success = TRUE, problems = <empty data frame>, warnings)}, or \verb{list(success = FALSE, error = <summary>, problems = data.frame(path, message), warnings)}. \code{warnings} has the same
+columns as \code{problems}.
 }
 \description{
 Checks a spec against the rules of the design document, Section
@@ -20,8 +20,11 @@ carries a path (for example \verb{risks[2].likelihood}), which the
 workbook importer translates to a sheet, row, and column.
 }
 \details{
-Not yet checked (Phase 2): that indicator names exist in the
-indicator registry, the ordering of thresholds by an indicator's
-direction, and that referenced forms and fields exist in the
-study's data dictionary.
+For an indicator type in the registry (\code{\link[=ri_registry]{ri_registry()}}), the
+thresholds must be ordered by its direction (an alert no less
+severe than the warning), and a study or site grain must be one the
+type supports. An indicator type that is not registered is a
+warning, not a problem: a plan may name indicators monitored outside
+zzedc, but zzedc will not compute them. Not yet checked: that
+referenced forms and fields exist in the study's data dictionary.
 }

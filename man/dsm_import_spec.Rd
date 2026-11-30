@@ -17,8 +17,10 @@ dsm_import_spec(conn, spec, user_id, source_hash = NULL)
 example the workbook the spec was read from).}
 }
 \value{
-\code{list(success = TRUE, plan_id, version, spec_hash)}, or
-\code{list(success = FALSE, error, problems)}.
+\code{list(success = TRUE, plan_id, version, spec_hash, warnings)},
+or \code{list(success = FALSE, error, problems)}. \code{warnings} are those of
+\code{\link[=dsm_validate_spec]{dsm_validate_spec()}}, such as an indicator type zzedc does not
+compute.
 }
 \description{
 Validates the spec and, if valid, stores it as the next version of

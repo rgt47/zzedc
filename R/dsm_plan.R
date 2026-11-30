@@ -260,26 +260,36 @@ migrate_add_dsm_tables <- function(conn, adapter = NULL) {
 #' carries a path (for example `risks[2].likelihood`), which the
 #' workbook importer translates to a sheet, row, and column.
 #'
-#' Not yet checked (Phase 2): that indicator names exist in the
-#' indicator registry, the ordering of thresholds by an indicator's
-#' direction, and that referenced forms and fields exist in the
-#' study's data dictionary.
+#' For an indicator type in the registry ([ri_registry()]), the
+#' thresholds must be ordered by its direction (an alert no less
+#' severe than the warning), and a study or site grain must be one the
+#' type supports. An indicator type that is not registered is a
+#' warning, not a problem: a plan may name indicators monitored outside
+#' zzedc, but zzedc will not compute them. Not yet checked: that
+#' referenced forms and fields exist in the study's data dictionary.
 #'
 #' @param spec A spec list, or a path to a JSON or YAML file.
-#' @return `list(success = TRUE, problems = <empty data frame>)`, or
-#'   `list(success = FALSE, error = <summary>, problems = data.frame(
-#'   path, message))`.
+#' @return `list(success = TRUE, problems = <empty data frame>,
+#'   warnings)`, or `list(success = FALSE, error = <summary>, problems =
+#'   data.frame(path, message), warnings)`. `warnings` has the same
+#'   columns as `problems`.
 #' @export
 dsm_validate_spec <- function(spec) {
   spec <- tryCatch(.dsm_read_spec(spec), error = function(e) e)
   if (inherits(spec, "error")) {
     p <- data.frame(path = "", message = conditionMessage(spec))
-    return(list(success = FALSE, error = p$message, problems = p))
+    return(list(success = FALSE, error = p$message, problems = p,
+                warnings = data.frame(path = character(0),
+                                      message = character(0))))
   }
 
   probs <- list()
   add <- function(path, message) {
     probs[[length(probs) + 1]] <<- data.frame(path = path, message = message)
+  }
+  warns <- list()
+  warn <- function(path, message) {
+    warns[[length(warns) + 1]] <<- data.frame(path = path, message = message)
   }
   is_str <- function(x) is.character(x) && length(x) == 1 && !is.na(x) &&
     nzchar(trimws(x))
@@ -393,6 +403,35 @@ dsm_validate_spec <- function(spec) {
       if (!is.null(d$grain) && !isTRUE(d$grain %in% c("study", "site", "arm"))) {
         add(ai("grain"), "must be study, site, or arm")
       }
+      type <- if (is_str(d$indicator)) .ri_type(d$indicator) else NULL
+      if (is_str(d$indicator) && is.null(type)) {
+        warn(ai("indicator"), paste0(
+          "'", d$indicator, "' is not a registered indicator type; zzedc ",
+          "will not compute it, and each run records an error for it"))
+      }
+      if (!is.null(type)) {
+        grain <- d$grain %||% "study"
+        if (grain %in% c("study", "site") && !grain %in% type$grains) {
+          add(ai("grain"), paste0(
+            "'", d$indicator, "' can be computed only by ",
+            paste(type$grains, collapse = " or ")))
+        }
+        w <- d$warning
+        a <- d$alert
+        if (is.numeric(w) && is.numeric(a) && length(w) == 1 &&
+              length(a) == 1 && !is.na(w) && !is.na(a)) {
+          if (type$direction == "higher_worse" && a < w) {
+            add(ai("alert"), paste0(
+              "must be at least the warning threshold: higher values of '",
+              d$indicator, "' are worse"))
+          }
+          if (type$direction == "lower_worse" && a > w) {
+            add(ai("alert"), paste0(
+              "must be at most the warning threshold: lower values of '",
+              d$indicator, "' are worse"))
+          }
+        }
+      }
       for (f in c("window_days", "min_denominator")) {
         v <- d[[f]]
         if (!is.null(v) && !(is_count(v) && v >= 0)) {
@@ -414,19 +453,23 @@ dsm_validate_spec <- function(spec) {
     }
   }
 
-  problems <- if (length(probs) == 0) {
-    data.frame(path = character(0), message = character(0))
-  } else {
-    do.call(rbind, probs)
+  as_frame <- function(x) {
+    if (length(x) == 0) {
+      data.frame(path = character(0), message = character(0))
+    } else {
+      do.call(rbind, x)
+    }
   }
+  problems <- as_frame(probs)
+  warnings <- as_frame(warns)
   if (nrow(problems) == 0) {
-    list(success = TRUE, problems = problems)
+    list(success = TRUE, problems = problems, warnings = warnings)
   } else {
     list(success = FALSE,
          error = paste0(nrow(problems), " problem(s): ",
                         paste(problems$path, problems$message, sep = " ",
                               collapse = "; ")),
-         problems = problems)
+         problems = problems, warnings = warnings)
   }
 }
 
@@ -443,8 +486,10 @@ dsm_validate_spec <- function(spec) {
 #' @param user_id The user importing the plan.
 #' @param source_hash Optional SHA-256 of the source document (for
 #'   example the workbook the spec was read from).
-#' @return `list(success = TRUE, plan_id, version, spec_hash)`, or
-#'   `list(success = FALSE, error, problems)`.
+#' @return `list(success = TRUE, plan_id, version, spec_hash, warnings)`,
+#'   or `list(success = FALSE, error, problems)`. `warnings` are those of
+#'   [dsm_validate_spec()], such as an indicator type zzedc does not
+#'   compute.
 #' @export
 dsm_import_spec <- function(conn, spec, user_id, source_hash = NULL) {
   spec <- tryCatch(.dsm_read_spec(spec), error = function(e) e)
@@ -499,7 +544,7 @@ dsm_import_spec <- function(conn, spec, user_id, source_hash = NULL) {
     })
 
     list(success = TRUE, plan_id = out$plan_id, version = out$version,
-         spec_hash = spec_hash)
+         spec_hash = spec_hash, warnings = v$warnings)
   }, error = function(e) {
     list(success = FALSE, error = conditionMessage(e))
   })

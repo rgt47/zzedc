@@ -11,6 +11,7 @@ ri_register(
   direction = c("higher_worse", "lower_worse"),
   description,
   data_sources = character(0),
+  grains = c("study", "site"),
   replace = FALSE
 )
 }
@@ -26,6 +27,10 @@ ri_register(
 \item{description}{One sentence describing the value.}
 
 \item{data_sources}{Character vector of the tables \code{fun} reads.}
+
+\item{grains}{The grains the type can compute: \code{"study"}, \code{"site"},
+or both (the default). A definition with another grain gives an
+\code{error} result in a run and a problem in \code{\link[=dsm_validate_spec]{dsm_validate_spec()}}.}
 
 \item{replace}{Whether an existing type of the same name may be
 replaced. Defaults to \code{FALSE}.}

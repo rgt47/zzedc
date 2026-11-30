@@ -8,8 +8,8 @@ ri_registry()
 }
 \value{
 A data frame with one row per registered type: \code{name},
-\code{category}, \code{direction}, \code{description}, \code{data_sources} (comma
-separated).
+\code{category}, \code{direction}, \code{grains}, \code{description}, \code{data_sources}
+(lists comma separated).
 }
 \description{
 Registered Risk Indicator Types

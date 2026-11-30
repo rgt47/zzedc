@@ -43,6 +43,9 @@
 #' @param direction `"higher_worse"` or `"lower_worse"`.
 #' @param description One sentence describing the value.
 #' @param data_sources Character vector of the tables `fun` reads.
+#' @param grains The grains the type can compute: `"study"`, `"site"`,
+#'   or both (the default). A definition with another grain gives an
+#'   `error` result in a run and a problem in [dsm_validate_spec()].
 #' @param replace Whether an existing type of the same name may be
 #'   replaced. Defaults to `FALSE`.
 #' @return `invisible(TRUE)`.
@@ -50,7 +53,7 @@
 ri_register <- function(name, fun, category,
                         direction = c("higher_worse", "lower_worse"),
                         description, data_sources = character(0),
-                        replace = FALSE) {
+                        grains = c("study", "site"), replace = FALSE) {
   if (!is.character(name) || length(name) != 1 || !nzchar(name) ||
         !grepl("^[a-z][a-z0-9_]*$", name)) {
     stop("name must be a single lower-case identifier", call. = FALSE)
@@ -67,13 +70,18 @@ ri_register <- function(name, fun, category,
   if (!is.character(description) || length(description) != 1) {
     stop("description must be a single string", call. = FALSE)
   }
+  if (!is.character(grains) || length(grains) == 0 ||
+        !all(grains %in% c("study", "site"))) {
+    stop("grains must be \"study\", \"site\", or both", call. = FALSE)
+  }
   if (!isTRUE(replace) && exists(name, envir = .ri_registry_env,
                                  inherits = FALSE)) {
     stop("indicator type '", name, "' is already registered", call. = FALSE)
   }
   assign(name, list(name = name, fun = fun, category = category,
                     direction = direction, description = description,
-                    data_sources = as.character(data_sources)),
+                    data_sources = as.character(data_sources),
+                    grains = unique(grains)),
          envir = .ri_registry_env)
   invisible(TRUE)
 }
@@ -82,21 +90,24 @@ ri_register <- function(name, fun, category,
 #' Registered Risk Indicator Types
 #'
 #' @return A data frame with one row per registered type: `name`,
-#'   `category`, `direction`, `description`, `data_sources` (comma
-#'   separated).
+#'   `category`, `direction`, `grains`, `description`, `data_sources`
+#'   (lists comma separated).
 #' @export
 ri_registry <- function() {
   .ri_ensure_builtins()
   nms <- sort(ls(.ri_registry_env))
   if (length(nms) == 0) {
     return(data.frame(name = character(0), category = character(0),
-                      direction = character(0), description = character(0),
+                      direction = character(0), grains = character(0),
+                      description = character(0),
                       data_sources = character(0)))
   }
   do.call(rbind, lapply(nms, function(n) {
     t <- get(n, envir = .ri_registry_env)
     data.frame(name = t$name, category = t$category,
-               direction = t$direction, description = t$description,
+               direction = t$direction,
+               grains = paste(t$grains, collapse = ", "),
+               description = t$description,
                data_sources = paste(t$data_sources, collapse = ", "))
   }))
 }
@@ -380,8 +391,9 @@ migrate_add_ri_tables <- function(conn, adapter = NULL) {
     return(fail(paste0("indicator type '", def$ri_type,
                        "' is not registered")))
   }
-  if (!isTRUE(def$grain %in% c("study", "site"))) {
-    return(fail(paste0("grain '", def$grain, "' is not supported")))
+  if (!isTRUE(def$grain %in% (type$grains %||% c("study", "site")))) {
+    return(fail(paste0("indicator type '", def$ri_type,
+                       "' does not support grain '", def$grain, "'")))
   }
 
   out <- tryCatch(
@@ -1035,6 +1047,110 @@ ri_breach_update <- function(conn, breach_id, to_state, user_id, note = NULL,
 }
 
 
+#' Sites of Subjects (internal)
+#'
+#' @param conn A DBI connection or pool.
+#' @param subject_ids Subject identifiers.
+#' @return Each subject's current site, `NA` when it has none.
+#' @keywords internal
+.ri_subject_sites <- function(conn, subject_ids) {
+  out <- rep(NA_character_, length(subject_ids))
+  if (length(subject_ids) > 0 && DBI::dbExistsTable(conn, "subjects") &&
+        "site_id" %in% DBI::dbListFields(conn, "subjects")) {
+    s <- DBI::dbGetQuery(conn, "SELECT subject_id, site_id FROM subjects")
+    out <- as.character(s$site_id[match(subject_ids, s$subject_id)])
+  }
+  out
+}
+
+
+#' Audit Records of One Type in a Window (internal)
+#'
+#' Read in R rather than compared in SQL, because the stored timestamp
+#' type differs by backend. Audit timestamps are written in UTC.
+#'
+#' @param conn A DBI connection or pool.
+#' @param event_type An audit event type.
+#' @param window_start,window_end `POSIXct` bounds (start may be `NULL`).
+#' @return `audit_id`, `at` (`POSIXct`), `record_id`, and `details`,
+#'   in audit order.
+#' @keywords internal
+.ri_audit_events <- function(conn, event_type, window_start, window_end) {
+  a <- DBI::dbGetQuery(conn, "
+    SELECT audit_id, timestamp, record_id, details FROM audit_log
+    WHERE event_type = ? ORDER BY audit_id
+  ", params = list(event_type))
+  at <- a$timestamp
+  if (!inherits(at, "POSIXct")) at <- as.POSIXct(as.character(at), tz = "UTC")
+  keep <- !is.na(at) & at <= window_end
+  if (!is.null(window_start)) keep <- keep & at > window_start
+  data.frame(audit_id = a$audit_id[keep], at = at[keep],
+             record_id = as.character(a$record_id[keep]),
+             details = as.character(a$details[keep]))
+}
+
+
+.ri_audit_integrity <- function(conn, study_id, window_start, window_end,
+                                grain, params) {
+  v <- verify_audit_integrity(conn = conn)
+  if (is.null(v$valid)) stop("verify_audit_integrity() gave no result")
+  bad <- as.numeric(!isTRUE(v$valid))
+  data.frame(grain_key = "study", numerator = bad, denominator = 1,
+             value = bad)
+}
+
+
+.ri_security_check <- function(conn, study_id, window_start, window_end,
+                               grain, params) {
+  ev <- .ri_audit_events(conn, "COMPLIANCE_CHECK", window_start, window_end)
+  if (nrow(ev) == 0) {
+    return(data.frame(grain_key = character(0), numerator = numeric(0),
+                      denominator = numeric(0), value = numeric(0)))
+  }
+  last <- tryCatch(jsonlite::fromJSON(ev$details[nrow(ev)]),
+                   error = function(e) list())
+  bad <- as.numeric(!identical(last$at_rest, "yes"))
+  data.frame(grain_key = "study", numerator = bad, denominator = 1,
+             value = bad)
+}
+
+
+.ri_unblinding_events <- function(conn, study_id, window_start, window_end,
+                                  grain, params) {
+  ev <- .ri_audit_events(conn, "EMERGENCY_UNBLIND", window_start, window_end)
+  randomized <- character(0)
+  if (DBI::dbExistsTable(conn, "randomization_history")) {
+    r <- DBI::dbGetQuery(conn, "
+      SELECT subject_id, randomized_date FROM randomization_history
+    ")
+    at <- r$randomized_date
+    if (!inherits(at, "POSIXct")) {
+      at <- as.POSIXct(as.character(at), tz = "UTC")
+    }
+    randomized <- unique(r$subject_id[is.na(at) | at <= window_end])
+  }
+  key_of <- function(ids) {
+    if (grain == "site") {
+      s <- .ri_subject_sites(conn, ids)
+      ifelse(is.na(s) | !nzchar(s), .ri_no_site, s)
+    } else {
+      rep("study", length(ids))
+    }
+  }
+  ev_key <- key_of(ev$record_id)
+  rand_key <- key_of(randomized)
+  keys <- sort(unique(c(ev_key, rand_key)))
+  if (length(keys) == 0) {
+    return(data.frame(grain_key = character(0), numerator = numeric(0),
+                      denominator = numeric(0), value = numeric(0)))
+  }
+  num <- vapply(keys, function(k) sum(ev_key == k), numeric(1))
+  den <- vapply(keys, function(k) sum(rand_key == k), numeric(1))
+  data.frame(grain_key = keys, numerator = num, denominator = den,
+             value = num, row.names = NULL)
+}
+
+
 #' Register the Built-in Indicator Types (internal)
 #'
 #' Idempotent; called whenever the registry is read.
@@ -1042,23 +1158,47 @@ ri_breach_update <- function(conn, breach_id, to_state, user_id, note = NULL,
 #' @return `invisible(TRUE)`.
 #' @keywords internal
 .ri_ensure_builtins <- function() {
-  if (exists("missing_field_rate", envir = .ri_registry_env,
-             inherits = FALSE)) {
-    return(invisible(TRUE))
+  # Registers only the built-ins not yet present, so a study's
+  # replacement of one (replace = TRUE) is kept.
+  add <- function(name, ...) {
+    if (!exists(name, envir = .ri_registry_env, inherits = FALSE)) {
+      ri_register(name, ...)
+    }
   }
-  ri_register(
+  add(
     "missing_field_rate", .ri_missing_field_rate, category = "data_quality",
     direction = "higher_worse",
     description = paste(
       "Share of complete entries of a form (params crf_code) in which a",
       "field (params field) is blank or missing."),
     data_sources = c("data_entries", "subjects"))
-  ri_register(
+  add(
     "correction_rate", .ri_correction_rate, category = "data_quality",
     direction = "higher_worse",
     description = paste(
       "Applied corrections per complete entry, over entries created in",
       "the window (optionally one form, params crf_code)."),
     data_sources = c("data_entries", "correction_requests", "subjects"))
+  add(
+    "audit_integrity", .ri_audit_integrity, category = "data_quality",
+    direction = "higher_worse", grains = "study",
+    description = paste(
+      "1 if verify_audit_integrity() fails, else 0. It checks the audit",
+      "chain as it is when the run executes, not as of the window end."),
+    data_sources = c("audit_log", "audit_chain"))
+  add(
+    "security_check", .ri_security_check, category = "other",
+    direction = "higher_worse", grains = "study",
+    description = paste(
+      "1 if the latest startup compliance check in the window found",
+      "storage not encrypted at rest, else 0; insufficient with no check."),
+    data_sources = "audit_log")
+  add(
+    "unblinding_events", .ri_unblinding_events, category = "other",
+    direction = "higher_worse",
+    description = paste(
+      "Emergency unblindings in the window (a count, not a rate); the",
+      "denominator is the number of subjects randomized by the window end."),
+    data_sources = c("audit_log", "randomization_history", "subjects"))
   invisible(TRUE)
 }
