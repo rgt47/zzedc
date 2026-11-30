@@ -260,26 +260,36 @@ migrate_add_dsm_tables <- function(conn, adapter = NULL) {
 #' carries a path (for example `risks[2].likelihood`), which the
 #' workbook importer translates to a sheet, row, and column.
 #'
-#' Not yet checked (Phase 2): that indicator names exist in the
-#' indicator registry, the ordering of thresholds by an indicator's
-#' direction, and that referenced forms and fields exist in the
-#' study's data dictionary.
+#' For an indicator type in the registry ([ri_registry()]), the
+#' thresholds must be ordered by its direction (an alert no less
+#' severe than the warning), and a study or site grain must be one the
+#' type supports. An indicator type that is not registered is a
+#' warning, not a problem: a plan may name indicators monitored outside
+#' zzedc, but zzedc will not compute them. Not yet checked: that
+#' referenced forms and fields exist in the study's data dictionary.
 #'
 #' @param spec A spec list, or a path to a JSON or YAML file.
-#' @return `list(success = TRUE, problems = <empty data frame>)`, or
-#'   `list(success = FALSE, error = <summary>, problems = data.frame(
-#'   path, message))`.
+#' @return `list(success = TRUE, problems = <empty data frame>,
+#'   warnings)`, or `list(success = FALSE, error = <summary>, problems =
+#'   data.frame(path, message), warnings)`. `warnings` has the same
+#'   columns as `problems`.
 #' @export
 dsm_validate_spec <- function(spec) {
   spec <- tryCatch(.dsm_read_spec(spec), error = function(e) e)
   if (inherits(spec, "error")) {
     p <- data.frame(path = "", message = conditionMessage(spec))
-    return(list(success = FALSE, error = p$message, problems = p))
+    return(list(success = FALSE, error = p$message, problems = p,
+                warnings = data.frame(path = character(0),
+                                      message = character(0))))
   }
 
   probs <- list()
   add <- function(path, message) {
     probs[[length(probs) + 1]] <<- data.frame(path = path, message = message)
+  }
+  warns <- list()
+  warn <- function(path, message) {
+    warns[[length(warns) + 1]] <<- data.frame(path = path, message = message)
   }
   is_str <- function(x) is.character(x) && length(x) == 1 && !is.na(x) &&
     nzchar(trimws(x))
@@ -393,6 +403,35 @@ dsm_validate_spec <- function(spec) {
       if (!is.null(d$grain) && !isTRUE(d$grain %in% c("study", "site", "arm"))) {
         add(ai("grain"), "must be study, site, or arm")
       }
+      type <- if (is_str(d$indicator)) .ri_type(d$indicator) else NULL
+      if (is_str(d$indicator) && is.null(type)) {
+        warn(ai("indicator"), paste0(
+          "'", d$indicator, "' is not a registered indicator type; zzedc ",
+          "will not compute it, and each run records an error for it"))
+      }
+      if (!is.null(type)) {
+        grain <- d$grain %||% "study"
+        if (grain %in% c("study", "site") && !grain %in% type$grains) {
+          add(ai("grain"), paste0(
+            "'", d$indicator, "' can be computed only by ",
+            paste(type$grains, collapse = " or ")))
+        }
+        w <- d$warning
+        a <- d$alert
+        if (is.numeric(w) && is.numeric(a) && length(w) == 1 &&
+              length(a) == 1 && !is.na(w) && !is.na(a)) {
+          if (type$direction == "higher_worse" && a < w) {
+            add(ai("alert"), paste0(
+              "must be at least the warning threshold: higher values of '",
+              d$indicator, "' are worse"))
+          }
+          if (type$direction == "lower_worse" && a > w) {
+            add(ai("alert"), paste0(
+              "must be at most the warning threshold: lower values of '",
+              d$indicator, "' are worse"))
+          }
+        }
+      }
       for (f in c("window_days", "min_denominator")) {
         v <- d[[f]]
         if (!is.null(v) && !(is_count(v) && v >= 0)) {
@@ -414,19 +453,23 @@ dsm_validate_spec <- function(spec) {
     }
   }
 
-  problems <- if (length(probs) == 0) {
-    data.frame(path = character(0), message = character(0))
-  } else {
-    do.call(rbind, probs)
+  as_frame <- function(x) {
+    if (length(x) == 0) {
+      data.frame(path = character(0), message = character(0))
+    } else {
+      do.call(rbind, x)
+    }
   }
+  problems <- as_frame(probs)
+  warnings <- as_frame(warns)
   if (nrow(problems) == 0) {
-    list(success = TRUE, problems = problems)
+    list(success = TRUE, problems = problems, warnings = warnings)
   } else {
     list(success = FALSE,
          error = paste0(nrow(problems), " problem(s): ",
                         paste(problems$path, problems$message, sep = " ",
                               collapse = "; ")),
-         problems = problems)
+         problems = problems, warnings = warnings)
   }
 }
 
@@ -443,8 +486,10 @@ dsm_validate_spec <- function(spec) {
 #' @param user_id The user importing the plan.
 #' @param source_hash Optional SHA-256 of the source document (for
 #'   example the workbook the spec was read from).
-#' @return `list(success = TRUE, plan_id, version, spec_hash)`, or
-#'   `list(success = FALSE, error, problems)`.
+#' @return `list(success = TRUE, plan_id, version, spec_hash, warnings)`,
+#'   or `list(success = FALSE, error, problems)`. `warnings` are those of
+#'   [dsm_validate_spec()], such as an indicator type zzedc does not
+#'   compute.
 #' @export
 dsm_import_spec <- function(conn, spec, user_id, source_hash = NULL) {
   spec <- tryCatch(.dsm_read_spec(spec), error = function(e) e)
@@ -499,7 +544,7 @@ dsm_import_spec <- function(conn, spec, user_id, source_hash = NULL) {
     })
 
     list(success = TRUE, plan_id = out$plan_id, version = out$version,
-         spec_hash = spec_hash)
+         spec_hash = spec_hash, warnings = v$warnings)
   }, error = function(e) {
     list(success = FALSE, error = conditionMessage(e))
   })
@@ -594,6 +639,28 @@ dsm_export_spec <- function(conn, plan_id, path = NULL) {
 }
 
 
+#' Today's Date in the Monitoring-Plan Time Zone (internal)
+#'
+#' Event timestamps are stored in UTC, so the default dates of the
+#' lifecycle functions are taken in one fixed zone too, rather than the
+#' server's local zone: option `zzedc.dsm_timezone`, default `"UTC"`.
+#' A study that states dates in its own civil time sets the option to
+#' an Olson name such as `"America/Los_Angeles"`.
+#'
+#' @param now The current time (for testing).
+#' @return A `Date`.
+#' @keywords internal
+.dsm_today <- function(now = Sys.time()) {
+  tz <- getOption("zzedc.dsm_timezone", "UTC")
+  if (!is.character(tz) || length(tz) != 1 || is.na(tz) ||
+      !tz %in% OlsonNames()) {
+    stop("Option zzedc.dsm_timezone must be a single Olson time zone ",
+         "name, such as \"UTC\" or \"America/Los_Angeles\"")
+  }
+  as.Date(format(now, tz = tz, "%Y-%m-%d"))
+}
+
+
 #' Day Count for Deemed Approval (internal)
 #'
 #' @param from Date the plan was received (as entered by the user).
@@ -628,12 +695,13 @@ dsm_export_spec <- function(conn, plan_id, path = NULL) {
 #'
 #' @param conn A DBI connection or pool.
 #' @param plan_id The plan version.
-#' @param as_of Date of evaluation (default today).
+#' @param as_of Date of evaluation; default today in the time zone of option
+#'   `zzedc.dsm_timezone` (UTC unless set).
 #' @return A list: `status`, `submitted_on`, `ico_decision`,
 #'   `ico_decision_on`, `in_effect_from`, `deemed_eligible`,
 #'   `deemed_eligible_on`; or `NULL` if the version does not exist.
 #' @export
-dsm_plan_status <- function(conn, plan_id, as_of = Sys.Date()) {
+dsm_plan_status <- function(conn, plan_id, as_of = .dsm_today()) {
   if (!.dsm_tables_exist(conn)) return(NULL)
   ev <- DBI::dbGetQuery(conn, "
     SELECT event_id, to_status, effective_date, ico_decision
@@ -770,13 +838,14 @@ dsm_plan_status <- function(conn, plan_id, as_of = Sys.Date()) {
 #'   or the date the plan takes effect); defaults to `as_of`.
 #' @param note Optional free text.
 #' @param signature_code Signature code, where the move needs one.
-#' @param as_of Date of evaluation (default today).
+#' @param as_of Date of evaluation; default today in the time zone of option
+#'   `zzedc.dsm_timezone` (UTC unless set).
 #' @return `list(success = TRUE, plan_id, status)` or
 #'   `list(success = FALSE, error)`.
 #' @export
 dsm_transition <- function(conn, plan_id, to_status, user_id,
                            effective_date = NULL, note = NULL,
-                           signature_code = NULL, as_of = Sys.Date()) {
+                           signature_code = NULL, as_of = .dsm_today()) {
   # Evaluate every argument before the transaction opens. An argument
   # such as signature_code = apply_electronic_signature(...)$... is
   # otherwise evaluated lazily inside the transaction, where its own
@@ -871,13 +940,14 @@ dsm_transition <- function(conn, plan_id, to_status, user_id,
 #' @param decision_date The date of the decision, as the user states it.
 #' @param user_id The user recording it.
 #' @param document_ref Optional reference to the institute's letter.
-#' @param as_of Date of evaluation (default today).
+#' @param as_of Date of evaluation; default today in the time zone of option
+#'   `zzedc.dsm_timezone` (UTC unless set).
 #' @return `list(success = TRUE, plan_id, status)` or
 #'   `list(success = FALSE, error)`.
 #' @export
 dsm_record_ico_decision <- function(conn, plan_id, decision, decision_date,
                                     user_id, document_ref = NULL,
-                                    as_of = Sys.Date()) {
+                                    as_of = .dsm_today()) {
   force(decision_date)
   force(document_ref)
   force(as_of)

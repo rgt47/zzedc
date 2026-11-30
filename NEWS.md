@@ -1,5 +1,137 @@
 # zzedc (development version)
 
+## Monitoring plans: default dates in one time zone
+
+* **The default dates of `dsm_transition()`, `dsm_record_ico_decision()`
+  and `dsm_plan_status()` no longer follow the server's local clock.**
+  `as_of`, and with it a transition's default `effective_date`, was
+  `Sys.Date()`, while the event's `event_at` is stored in UTC. On a
+  server whose local date differed from UTC's, one event could carry
+  two different days, and the deemed-approval day count and the
+  "submission date cannot be in the future" check moved with the
+  server's zone. Today is now taken in the zone of the new option
+  `zzedc.dsm_timezone`, `"UTC"` by default; a study that states its
+  dates in local civil time sets it to an Olson name such as
+  `"America/Los_Angeles"`. An unknown zone is refused. On a server
+  running in a zone other than UTC, the default date can change by
+  one day near midnight; dates passed explicitly are unchanged.
+
+## Monitoring plans: risk indicator runs and breaches (Phase 2)
+
+* **`ri_run()` evaluates the indicators of the monitoring-plan version
+  in effect.** It writes the run, one result per indicator and grain
+  level, and a `RISK_INDICATOR_RUN` audit record in one transaction.
+  The engine applies each indicator's thresholds:
+  - `insufficient` below the minimum denominator or with no data;
+  - otherwise `alert`, `warning`, or `within`;
+  - a value on a threshold takes the worse status, in the indicator's
+    direction.
+  `ri_results()` and `ri_runs()` read them back.
+* **Every run records what it saw:** the plan version and its spec
+  hash, the window end (`as_of`), and the last audit record at the
+  start of the run.
+* **Indicator types are registered** with `ri_register()` and listed
+  by `ri_registry()`. Two built-ins: `missing_field_rate` (a form's
+  complete entries with a field blank or missing) and
+  `correction_rate` (applied corrections per complete entry). Both
+  count complete entries only, and a double-entered form once, as the
+  reports do.
+* **Site-level results** put entries whose subject has no recorded
+  site under `(no site)`, so the site rows add up to the study.
+* **Indicators by treatment arm are not computed** in a run, and
+  nothing is stored for them (design Section 7.7). The run counts
+  them as restricted.
+* **Errors do not stop a run.** An indicator type that is not
+  registered, or a computation that fails, gives a result with status
+  `error` and its message; the other indicators still run.
+* **Definitions come from the signed plan.** They are read from the
+  spec of the plan version in effect, not copied into a table. Each
+  has a key made of its risk, type, parameters, grain, and window, so
+  an amendment that changes only a threshold keeps the key.
+* **Threshold breaches.** A result at `warning` or `alert` opens a
+  breach for its indicator and grain level, in the same transaction
+  as the run. While a breach is open, later results do not open
+  another; a result that moves from `warning` to `alert` escalates
+  it. A result back within the thresholds does not close it; only a
+  review does. After a breach is closed, a new result past a
+  threshold opens a new one.
+* **Breach review** with `ri_breach_update()`: `open` to
+  `acknowledged` or `not_actionable`; `acknowledged` to
+  `action_taken` or `not_actionable`; either of those to `closed`.
+  - Only a user holding the indicator's `review_role`, or `pi`, may
+    move a breach; with no `review_role`, only `pi`.
+  - `action_taken` and `not_actionable` need a note; closing needs a
+    resolution and the reviewer's own `REVIEWED_BY` signature on the
+    breach, which can be used once.
+  - The signature binds to the breach row, not to the resolution
+    text, which is kept in the closing event.
+* **Breaches are append-only.** A breach row is written once; its
+  state and severity come from its events (`ri_breach_events()`).
+  Each event writes a `RISK_THRESHOLD_BREACH` audit record in the
+  same transaction. `ri_breaches()` lists a study's breaches with
+  their current state.
+* **Breaches whose indicator a stopping rule names are flagged**
+  (`stopping_rule`). zzedc takes no action on the study for them.
+* **Three more built-ins:**
+  - `audit_integrity`: 1 if `verify_audit_integrity()` fails, else 0.
+    It checks the chain as it stands when the run executes, not as
+    of the window end. Study level only.
+  - `security_check`: 1 if the latest startup compliance check in the
+    window found storage not encrypted at rest, else 0; insufficient
+    when no check was recorded. Study level only.
+  - `unblinding_events`: emergency unblindings in the window, by
+    study or site. The value is a count; the denominator is the
+    number of subjects randomized by the window end.
+* **Indicator types declare their grains** (`ri_register(grains =)`,
+  study, site, or both). A definition with a grain its type cannot
+  compute gives an `error` result.
+* **`dsm_validate_spec()` checks indicators against the registry.**
+  For a registered type, an alert threshold less severe than the
+  warning (by the type's direction) and an unsupported grain are
+  problems. An unregistered type is a warning, not a problem, since
+  a plan may name indicators monitored outside zzedc; the result and
+  `dsm_import_spec()` now return `warnings`.
+* **A Monitoring tab (read-only)**, under Admin in the application:
+  - the plan version in effect, the latest run, and counts of open
+    breaches and of those at alert;
+  - one tile per indicator in the plan, colored by its worst result
+    in the latest run, with a trend line over recent runs. Indicators
+    by arm show as restricted, and those without a result as not yet
+    run;
+  - the breaches, with how long each has been at alert;
+  - the plan's lifecycle history and its amendments.
+  The latest run is the one with the latest window end (`as_of`),
+  not the last one made. Warnings appear when no run has been
+  recorded, when the latest run is older than
+  `zzedc.ri_stale_run_days` (default 31), and when an alert breach
+  has been at alert longer than `zzedc.ri_alert_open_days` (default
+  14), counted from its opening or its escalation to alert. Any
+  signed-in user can view it.
+* **Actions on the Monitoring tab:**
+  - **Run indicators now**, for the Admin, PI, and Data Manager
+    roles; a refused attempt is recorded as a denied access. The run
+    is always as of now: the window end cannot be set from the tab.
+  - **Breach review:** select a breach and move it on, with a note
+    where one is needed. Only its review role, or PI, may do so.
+  - **Closing** asks for a resolution and then the reviewer's password
+    for a `REVIEWED_BY` signature. Every other condition is checked
+    first, and again just before signing, so a close that would be
+    refused leaves no signature behind.
+* **`ri_run()` and `ri_breach_update()` take `ip_address` and
+  `session_id`**, so runs and reviews started in the application
+  carry the session's client address and token in the audit trail,
+  as other application actions do. A blank review note is stored as
+  no note.
+* **Not yet:**
+  - a warning for an overdue monitoring report, since reports are
+    not produced yet;
+  - the built-ins `query_aging`, `dde_discordance`, `entry_lag`, and
+    `enrollment_vs_target`, and those that depend on the safety and
+    deviation data (design Section 9);
+  - the generic templates;
+  - the study's own indicators file (`dsm.indicators_file`);
+  - checking that forms and fields a plan names exist.
+
 ## Subjects and sites: a subject's site is recorded at enrollment
 
 * **A subject's first data entry now enrolls them.** In the same

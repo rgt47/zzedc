@@ -12,7 +12,7 @@ dsm_transition(
   effective_date = NULL,
   note = NULL,
   signature_code = NULL,
-  as_of = Sys.Date()
+  as_of = .dsm_today()
 )
 }
 \arguments{
@@ -31,7 +31,8 @@ or the date the plan takes effect); defaults to \code{as_of}.}
 
 \item{signature_code}{Signature code, where the move needs one.}
 
-\item{as_of}{Date of evaluation (default today).}
+\item{as_of}{Date of evaluation; default today in the time zone of option
+\code{zzedc.dsm_timezone} (UTC unless set).}
 }
 \value{
 \code{list(success = TRUE, plan_id, status)} or

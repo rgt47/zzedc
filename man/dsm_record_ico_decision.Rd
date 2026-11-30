@@ -11,7 +11,7 @@ dsm_record_ico_decision(
   decision_date,
   user_id,
   document_ref = NULL,
-  as_of = Sys.Date()
+  as_of = .dsm_today()
 )
 }
 \arguments{
@@ -27,7 +27,8 @@ dsm_record_ico_decision(
 
 \item{document_ref}{Optional reference to the institute's letter.}
 
-\item{as_of}{Date of evaluation (default today).}
+\item{as_of}{Date of evaluation; default today in the time zone of option
+\code{zzedc.dsm_timezone} (UTC unless set).}
 }
 \value{
 \code{list(success = TRUE, plan_id, status)} or

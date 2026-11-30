@@ -369,6 +369,51 @@ local({
               info = "no tables: no status")
 })
 
+# ---------------------------------------------------------------------------
+# Default dates follow one time zone, not the server's
+# ---------------------------------------------------------------------------
+
+local({
+  .dsm_today <- get(".dsm_today", envir = asNamespace("zzedc"))
+  late <- as.POSIXct("2026-11-30 23:30:00", tz = "America/Los_Angeles")
+  expect_equal(.dsm_today(late), as.Date("2026-12-01"),
+               info = "default zone is UTC")
+  old_tz_opt <- options(zzedc.dsm_timezone = "America/Los_Angeles")
+  expect_equal(.dsm_today(late), as.Date("2026-11-30"),
+               info = "option sets the study time zone")
+  options(zzedc.dsm_timezone = "Mars/Olympus")
+  expect_error(.dsm_today(late), "Olson",
+               info = "an unknown zone is refused")
+  options(old_tz_opt)
+
+  # A process zone whose date differs from UTC's at this moment, so a
+  # default taken from the local clock would disagree with event_at.
+  utc_hour <- as.integer(format(Sys.time(), tz = "UTC", "%H"))
+  zone <- if (utc_hour >= 10) "Pacific/Kiritimati" else "Pacific/Pago_Pago"
+  old_tz <- Sys.getenv("TZ", unset = NA)
+  Sys.setenv(TZ = zone)
+  on.exit(if (is.na(old_tz)) Sys.unsetenv("TZ") else
+    Sys.setenv(TZ = old_tz), add = TRUE)
+
+  s <- .dsm_db()
+  on.exit(.close(s), add = TRUE)
+  p <- dsm_import_spec(s$conn, .valid_spec(),
+                       user_id = s$uid[["coord1"]])$plan_id
+  expect_true(dsm_transition(s$conn, p, "internal_review",
+                             s$uid[["coord1"]])$success,
+              info = "transition with default dates")
+  ev <- DBI::dbGetQuery(s$conn, "
+    SELECT event_at, effective_date FROM dsm_plan_events
+    WHERE plan_id = ? AND to_status = 'internal_review'
+  ", params = list(p))
+  expect_false(identical(format(Sys.Date()),
+                         format(Sys.time(), tz = "UTC", "%Y-%m-%d")),
+               info = "test zone really differs from UTC today")
+  expect_equal(as.character(ev$effective_date[1]),
+               substr(as.character(ev$event_at[1]), 1, 10),
+               info = "default effective_date is the UTC date of event_at")
+})
+
 options(zzedc.auth_salt = old_salt)
 if (nzchar(old_key)) {
   Sys.setenv(DB_ENCRYPTION_KEY = old_key)

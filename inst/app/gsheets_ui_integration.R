@@ -178,6 +178,13 @@ create_enhanced_ui <- function() {
                          "Validation rule editor not available")
     ),
     bslib::nav_panel(
+      title = "Monitoring",
+      icon = bsicons::bs_icon("activity"),
+      value = "monitoring",
+      .safe_internal_ui("monitoring_ui", "monitoring",
+                         "Monitoring dashboard not available")
+    ),
+    bslib::nav_panel(
       title = "Admin",
       icon = bsicons::bs_icon("shield-lock"),
       value = "admin",

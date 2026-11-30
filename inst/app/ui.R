@@ -302,6 +302,13 @@ if (!exists("ui_content") || is.null(ui_content)) {
   ),
 
   bslib::nav_panel(
+    title = tagList(safe_icon("activity"), "Monitoring"),
+    value = "monitoring",
+    safe_module_ui("monitoring_ui", "monitoring",
+                   "Monitoring dashboard not available")
+  ),
+
+  bslib::nav_panel(
     title = tagList(safe_icon("shield-lock-fill"), "Admin"),
     value = "admin",
     safe_module_ui("admin_dashboard_ui", "admin", "Admin dashboard not available")
