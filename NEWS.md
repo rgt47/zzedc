@@ -90,10 +90,23 @@
   `zzedc.ri_stale_run_days` (default 31), and when an alert breach
   has been at alert longer than `zzedc.ri_alert_open_days` (default
   14), counted from its opening or its escalation to alert. Any
-  signed-in user can view it; it changes nothing.
+  signed-in user can view it.
+* **Actions on the Monitoring tab:**
+  - **Run indicators now**, for the Admin, PI, and Data Manager
+    roles; a refused attempt is recorded as a denied access. The run
+    is always as of now: the window end cannot be set from the tab.
+  - **Breach review:** select a breach and move it on, with a note
+    where one is needed. Only its review role, or PI, may do so.
+  - **Closing** asks for a resolution and then the reviewer's password
+    for a `REVIEWED_BY` signature. Every other condition is checked
+    first, and again just before signing, so a close that would be
+    refused leaves no signature behind.
+* **`ri_run()` and `ri_breach_update()` take `ip_address` and
+  `session_id`**, so runs and reviews started in the application
+  carry the session's client address and token in the audit trail,
+  as other application actions do. A blank review note is stored as
+  no note.
 * **Not yet:**
-  - running indicators and reviewing breaches from the Monitoring
-    tab (use `ri_run()` and `ri_breach_update()`);
   - a warning for an overdue monitoring report, since reports are
     not produced yet;
   - the built-ins `query_aging`, `dde_discordance`, `entry_lag`, and

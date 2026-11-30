@@ -10,7 +10,9 @@ ri_breach_update(
   to_state,
   user_id,
   note = NULL,
-  signature_code = NULL
+  signature_code = NULL,
+  ip_address = NULL,
+  session_id = NULL
 )
 }
 \arguments{
@@ -25,6 +27,9 @@ ri_breach_update(
 \item{note}{Free text; required as described above.}
 
 \item{signature_code}{Signature code, to close.}
+
+\item{ip_address, session_id}{Client address and session token for
+the audit record, when the move is made in the application.}
 }
 \value{
 \code{list(success = TRUE, breach_id, state)} or

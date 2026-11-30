@@ -1,9 +1,8 @@
-# Monitoring dashboard (Phase 2, slice 4a of
-# docs/nih-dsm-monitoring-plan-design-2026-11-23.md, Section 7.10): a
-# read-only view of the monitoring plan in effect, its indicators, and
-# their breaches. Running indicators and reviewing breaches from the
-# dashboard come in the next slice; until then they are done with
-# ri_run() and ri_breach_update().
+# Monitoring dashboard (Phase 2, slices 4a and 4b of
+# docs/nih-dsm-monitoring-plan-design-2026-11-23.md, Section 7.10): the
+# monitoring plan in effect, its indicators, and their breaches, with
+# a button to run the indicators and a review panel for breaches,
+# including the signed close.
 #
 # Everything shown is an aggregate (indicator results, breach states,
 # plan lifecycle), so no read of participant records is logged here.
@@ -246,6 +245,13 @@
 }
 
 
+.ri_run_roles <- c("Admin", "PI", "Data Manager")
+
+.ri_state_label <- c(open = "open", acknowledged = "acknowledged",
+                     action_taken = "action taken",
+                     not_actionable = "not actionable", closed = "closed")
+
+
 .ri_tile_theme <- c(alert = "danger", warning = "warning", error = "secondary",
                     insufficient = "light", within = "success",
                     restricted = "light", not_run = "light")
@@ -295,9 +301,9 @@
 
 #' Monitoring Dashboard UI
 #'
-#' Read-only view of the data and safety monitoring plan in effect:
-#' the plan, one tile per indicator with a trend over recent runs, the
-#' breaches, and the plan's history and amendments.
+#' The data and safety monitoring plan in effect: the plan, one tile
+#' per indicator with a trend over recent runs, the breaches with a
+#' review panel, and the plan's history and amendments.
 #'
 #' @param id The namespace id for the module.
 #' @return UI elements.
@@ -309,16 +315,23 @@ monitoring_ui <- function(id) {
     h4("Monitoring"),
     p(class = "text-muted",
       "The monitoring plan in effect and its risk indicators. Indicators ",
-      "are run by ri_run() or a scheduled job; breaches are reviewed with ",
-      "ri_breach_update(). This view does not change anything."),
+      "are also run by a scheduled job (ri_run()). Select a breach to ",
+      "review it; closing one needs your electronic signature."),
     uiOutput(ns("study_picker")),
     uiOutput(ns("summary")),
     uiOutput(ns("warnings")),
+    div(class = "d-flex align-items-center gap-3 mb-3",
+        actionButton(ns("run_now"), "Run indicators now",
+                     class = "btn btn-primary"),
+        span(class = "text-muted small",
+             "Evaluates every indicator of the plan in effect, as of now. ",
+             "Admin, PI, or Data Manager.")),
     h5("Indicators"),
     uiOutput(ns("tiles")),
     h5(class = "mt-4", "Breaches"),
     checkboxInput(ns("show_closed"), "Include closed breaches", value = FALSE),
     DT::DTOutput(ns("breaches")),
+    uiOutput(ns("review_panel")),
     h5(class = "mt-4", "Plan history"),
     DT::DTOutput(ns("history")),
     h5(class = "mt-4", "Amendments"),
@@ -335,8 +348,20 @@ monitoring_ui <- function(id) {
 #' @param id The namespace id for the module.
 #' @param db_pool Database connection or pool (or a reactive returning
 #'   one).
-#' @param user_session Reactive values with the authenticated user.
-#'   Nothing is shown unless a user is signed in.
+#' Any signed-in user may view the dashboard. Running the indicators
+#' needs the `Admin`, `PI`, or `Data Manager` role; a refused attempt is
+#' recorded as an `ACCESS`/`DENIED` audit event. A breach may be
+#' reviewed by a user holding its review role, or `PI`, as
+#' [ri_breach_update()] decides. Before a close is signed, every other
+#' condition is checked, so a close that would be refused leaves no
+#' signature behind. Runs, reviews, and signatures carry the session's
+#' client address and token ([session_audit_context()]). The run date
+#' cannot be set here: a run for an earlier window end would open and
+#' escalate breaches as if current.
+#'
+#' @param user_session Reactive values with the authenticated user
+#'   (`authenticated`, `user_id` from `edc_users.user_id`, `username`,
+#'   `role`). Nothing is shown unless a user is signed in.
 #' @return Invisible `NULL`.
 #' @keywords internal
 monitoring_server <- function(id, db_pool = NULL, user_session = NULL) {
@@ -438,9 +463,167 @@ monitoring_server <- function(id, db_pool = NULL, user_session = NULL) {
         return(DT::datatable(data.frame(Message = "No breaches."),
                              rownames = FALSE, options = list(dom = "t")))
       }
-      DT::datatable(shown, rownames = FALSE, selection = "none",
+      DT::datatable(shown, rownames = FALSE, selection = "single",
                     options = list(pageLength = 10))
     })
+
+    # --- Actions -----------------------------------------------------------
+
+    .user_id <- function() as.character(user_session$user_id %||% NA)
+    .audit_ctx <- function() session_audit_context(session)
+
+    observeEvent(input$run_now, {
+      guard$require_action("run risk indicators", roles = .ri_run_roles)
+      conn <- .db()
+      st <- study()
+      shiny::req(conn, st)
+      ctx <- .audit_ctx()
+      r <- ri_run(conn, st, user_id = .user_id(),
+                  ip_address = ctx$ip_address, session_id = ctx$session_id)
+      if (isTRUE(r$success)) {
+        shiny::showNotification(sprintf(
+          "Indicators run (%s): %d breach%s opened, %d escalated.",
+          r$status, r$breaches_opened, if (r$breaches_opened == 1) "" else "es",
+          r$breaches_escalated), type = "message")
+        refresh(refresh() + 1)
+      } else {
+        shiny::showNotification(paste("Not run:", r$error), type = "error",
+                                duration = 8)
+      }
+    })
+
+    selected_breach <- reactive({
+      i <- input$breaches_rows_selected
+      rows <- breach_rows()
+      if (length(i) != 1 || nrow(rows) < i) return(NULL)
+      rows[i, , drop = FALSE]
+    })
+
+    output$review_panel <- renderUI({
+      b <- selected_breach()
+      if (is.null(b)) {
+        return(p(class = "text-muted small mt-2",
+                 "Select a breach in the table to review it."))
+      }
+      moves <- .ri_breach_moves[[b$State]]
+      bslib::card(
+        class = "mt-3",
+        bslib::card_header(sprintf("Review breach %s: %s, %s (%s)", b$Breach,
+                                   b$Indicator, b$Where, b$Severity)),
+        bslib::card_body(
+          p(sprintf("State: %s. Reviewed by: %s.", .ri_state_label[[b$State]],
+                    if (identical(b$Reviewer, "PI")) "PI" else
+                      paste(b$Reviewer, "or PI"))),
+          if (length(moves) == 0) {
+            p("This breach is closed.")
+          } else {
+            tagList(
+              selectInput(session$ns("to_state"), "Move to",
+                          choices = stats::setNames(moves, .ri_state_label[moves])),
+              textAreaInput(session$ns("note"),
+                            "Note (required for action taken, not actionable, and closing)",
+                            rows = 3, width = "100%"),
+              actionButton(session$ns("review_btn"), "Record",
+                           class = "btn btn-primary"))
+          }))
+    })
+
+    pending_close <- reactiveVal(NULL)
+
+    observeEvent(input$review_btn, {
+      guard$require_action("review a risk indicator breach")
+      conn <- .db()
+      b <- selected_breach()
+      shiny::req(conn, b, input$to_state)
+      chk <- .ri_breach_move_check(conn, b$Breach, input$to_state, .user_id(),
+                                   note = input$note)
+      if (!is.null(chk$problem)) {
+        shiny::showNotification(paste("Not recorded:", chk$problem),
+                                type = "error", duration = 8)
+        return()
+      }
+      if (input$to_state == "closed") {
+        pending_close(list(breach_id = b$Breach, note = input$note))
+        shiny::showModal(shiny::modalDialog(
+          title = paste("Sign and close breach", b$Breach),
+          p("Your electronic signature (Reviewed by) records that you have ",
+            "reviewed this breach and its resolution:"),
+          tags$blockquote(class = "border-start ps-3", input$note),
+          passwordInput(session$ns("close_password"), "Confirm password"),
+          footer = tagList(
+            shiny::modalButton("Cancel"),
+            actionButton(session$ns("confirm_close"), "Sign and close",
+                         class = "btn btn-danger"))))
+        return()
+      }
+      ctx <- .audit_ctx()
+      r <- ri_breach_update(conn, b$Breach, input$to_state, .user_id(),
+                            note = input$note, ip_address = ctx$ip_address,
+                            session_id = ctx$session_id)
+      .review_done(r)
+    })
+
+    observeEvent(input$confirm_close, {
+      guard$require_action("close a risk indicator breach")
+      conn <- .db()
+      pc <- pending_close()
+      shiny::req(conn, pc)
+      password <- input$close_password %||% ""
+      updateTextInput(session, "close_password", value = "")
+      uid <- .user_id()
+      # Checked again here, immediately before signing: the breach may
+      # have moved since the dialog opened, and a refused close must
+      # not leave a signature behind.
+      chk <- .ri_breach_move_check(conn, pc$breach_id, "closed", uid,
+                                   note = pc$note)
+      if (!is.null(chk$problem)) {
+        shiny::removeModal()
+        pending_close(NULL)
+        shiny::showNotification(paste("Not closed:", chk$problem),
+                                type = "error", duration = 8)
+        return()
+      }
+      signer <- DBI::dbGetQuery(conn, "
+        SELECT full_name, password_hash FROM edc_users WHERE user_id = ?
+      ", params = list(uid))
+      if (nrow(signer) == 0 || !nzchar(password)) {
+        shiny::showNotification("Enter your password to sign.",
+                                type = "error")
+        return()
+      }
+      ctx <- .audit_ctx()
+      sig <- apply_electronic_signature(
+        table_name = "ri_breaches", record_id = as.character(pc$breach_id),
+        signer_user_id = uid, signer_full_name = signer$full_name[1],
+        signature_meaning = "REVIEWED_BY", password = password,
+        password_hash = signer$password_hash[1],
+        ip_address = ctx$ip_address, session_id = ctx$session_id)
+      if (!isTRUE(sig$success)) {
+        shiny::showNotification(paste("Not signed:", sig$error %||% sig$message),
+                                type = "error", duration = 8)
+        return()
+      }
+      r <- ri_breach_update(conn, pc$breach_id, "closed", uid, note = pc$note,
+                            signature_code = sig$signature_code,
+                            ip_address = ctx$ip_address,
+                            session_id = ctx$session_id)
+      shiny::removeModal()
+      pending_close(NULL)
+      .review_done(r)
+    })
+
+    .review_done <- function(r) {
+      if (isTRUE(r$success)) {
+        shiny::showNotification(sprintf("Breach %s: %s.", r$breach_id,
+                                        .ri_state_label[[r$state]]),
+                                type = "message")
+        updateTextAreaInput(session, "note", value = "")
+        refresh(refresh() + 1)
+      } else {
+        shiny::showNotification(paste("Not recorded:", r$error),
+                                type = "error", duration = 8)
+      }
+    }
 
     history_rows <- reactive({
       d <- data()

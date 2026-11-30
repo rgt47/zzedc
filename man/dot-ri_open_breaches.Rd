@@ -13,7 +13,9 @@
   defs,
   stop_types,
   user_id,
-  at
+  at,
+  ip_address = NULL,
+  session_id = NULL
 )
 }
 \arguments{
@@ -32,6 +34,8 @@
 \item{user_id}{The user running the indicators.}
 
 \item{at}{Timestamp for the events.}
+
+\item{ip_address, session_id}{Passed to the audit records.}
 }
 \value{
 \code{list(opened, escalated)} counts.

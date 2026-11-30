@@ -13,8 +13,8 @@ monitoring_ui(id)
 UI elements.
 }
 \description{
-Read-only view of the data and safety monitoring plan in effect:
-the plan, one tile per indicator with a trend over recent runs, the
-breaches, and the plan's history and amendments.
+The data and safety monitoring plan in effect: the plan, one tile
+per indicator with a trend over recent runs, the breaches with a
+review panel, and the plan's history and amendments.
 }
 \keyword{internal}

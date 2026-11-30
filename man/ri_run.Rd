@@ -4,7 +4,14 @@
 \alias{ri_run}
 \title{Run the Risk Indicators of a Study's Plan}
 \usage{
-ri_run(conn, study_id, as_of = Sys.time(), user_id)
+ri_run(
+  conn,
+  study_id,
+  as_of = Sys.time(),
+  user_id,
+  ip_address = NULL,
+  session_id = NULL
+)
 }
 \arguments{
 \item{conn}{A DBI connection or pool.}
@@ -15,6 +22,10 @@ ri_run(conn, study_id, as_of = Sys.time(), user_id)
 read as UTC). Defaults to now.}
 
 \item{user_id}{The user running the indicators.}
+
+\item{ip_address, session_id}{Client address and session token for
+the audit records, when the run is started from the application
+(see \code{\link[=session_audit_context]{session_audit_context()}}).}
 }
 \value{
 \code{list(success = TRUE, run_id, status, breaches_opened, breaches_escalated, results)} or \code{list(success = FALSE, error)}.

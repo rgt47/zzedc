@@ -10,10 +10,21 @@ monitoring_server(id, db_pool = NULL, user_session = NULL)
 \item{id}{The namespace id for the module.}
 
 \item{db_pool}{Database connection or pool (or a reactive returning
-one).}
+one).
+Any signed-in user may view the dashboard. Running the indicators
+needs the \code{Admin}, \code{PI}, or \verb{Data Manager} role; a refused attempt is
+recorded as an \code{ACCESS}/\code{DENIED} audit event. A breach may be
+reviewed by a user holding its review role, or \code{PI}, as
+\code{\link[=ri_breach_update]{ri_breach_update()}} decides. Before a close is signed, every other
+condition is checked, so a close that would be refused leaves no
+signature behind. Runs, reviews, and signatures carry the session's
+client address and token (\code{\link[=session_audit_context]{session_audit_context()}}). The run date
+cannot be set here: a run for an earlier window end would open and
+escalate breaches as if current.}
 
-\item{user_session}{Reactive values with the authenticated user.
-Nothing is shown unless a user is signed in.}
+\item{user_session}{Reactive values with the authenticated user
+(\code{authenticated}, \code{user_id} from \code{edc_users.user_id}, \code{username},
+\code{role}). Nothing is shown unless a user is signed in.}
 }
 \value{
 Invisible \code{NULL}.

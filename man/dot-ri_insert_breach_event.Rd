@@ -16,13 +16,18 @@
   run_id = NULL,
   result_id = NULL,
   note = NULL,
-  signature_code = NULL
+  signature_code = NULL,
+  ip_address = NULL,
+  session_id = NULL
 )
 }
 \arguments{
 \item{conn}{A DBI connection, inside a transaction.}
 
 \item{breach_id, event_type, from_state, to_state, severity, run_id, result_id, user_id, at, note, signature_code}{Event content.}
+
+\item{ip_address, session_id}{Client address and session token for
+the audit record, when the event comes from the application.}
 }
 \value{
 The new \code{event_id}.
