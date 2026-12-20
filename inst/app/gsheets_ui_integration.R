@@ -185,6 +185,13 @@ create_enhanced_ui <- function() {
                          "Monitoring dashboard not available")
     ),
     bslib::nav_panel(
+      title = "DSMB Reports",
+      icon = bsicons::bs_icon("file-earmark-medical"),
+      value = "dsmb_reports",
+      .safe_internal_ui("dsmb_report_ui", "dsmb_reports",
+                         "DSMB reports not available")
+    ),
+    bslib::nav_panel(
       title = "Admin",
       icon = bsicons::bs_icon("shield-lock"),
       value = "admin",

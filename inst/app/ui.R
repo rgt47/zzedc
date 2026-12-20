@@ -309,6 +309,13 @@ if (!exists("ui_content") || is.null(ui_content)) {
   ),
 
   bslib::nav_panel(
+    title = tagList(safe_icon("file-earmark-medical"), "DSMB Reports"),
+    value = "dsmb_reports",
+    safe_module_ui("dsmb_report_ui", "dsmb_reports",
+                   "DSMB reports not available")
+  ),
+
+  bslib::nav_panel(
     title = tagList(safe_icon("shield-lock-fill"), "Admin"),
     value = "admin",
     safe_module_ui("admin_dashboard_ui", "admin", "Admin dashboard not available")
