@@ -78,6 +78,9 @@ other type falls back to the text-input reset, matching
 text-input reset uses \code{field_config$value} when the caller has
 set one (e.g. the EDC tab's submit handler recomputes the next
 free tracking ID before calling this, for forms with a
-tracking-ID convention), and falls back to blank otherwise.
+tracking-ID convention), and falls back to blank otherwise. Select
+and radio fields likewise return to their default when they have
+one and otherwise to nothing selected, as \code{\link[=renderPanel]{renderPanel()}} first
+draws them.
 }
 \keyword{internal}

@@ -496,7 +496,10 @@ crf_live_invalid_fields <- function(field_data, metadata, crf_code = NULL) {
 #' text-input reset uses `field_config$value` when the caller has
 #' set one (e.g. the EDC tab's submit handler recomputes the next
 #' free tracking ID before calling this, for forms with a
-#' tracking-ID convention), and falls back to blank otherwise.
+#' tracking-ID convention), and falls back to blank otherwise. Select
+#' and radio fields likewise return to their default when they have
+#' one and otherwise to nothing selected, as [renderPanel()] first
+#' draws them.
 #'
 #' @param session The current Shiny session.
 #' @param metadata Field metadata as returned by
@@ -542,11 +545,18 @@ reset_crf_field_inputs <- function(session, metadata) {
       "date" = session$sendCustomMessage(
         "zzedc-clear-date-input", field_name
       ),
+      # Back to the state renderPanel() first draws: the field's
+      # default if it has one, otherwise nothing chosen ("" selects the
+      # "Select one..." placeholder; character(0) clears a radio group
+      # or multi-select). Resetting to the first choice recorded an
+      # answer nobody gave.
       "select" = shiny::updateSelectInput(
-        session, field_name, selected = field_config$choices[1]
+        session, field_name,
+        selected = field_config$value %||%
+          if (isTRUE(field_config$multiple)) character(0) else ""
       ),
       "radio" = shiny::updateRadioButtons(
-        session, field_name, selected = field_config$choices[1]
+        session, field_name, selected = field_config$value %||% character(0)
       ),
       "checkbox_group" = shiny::updateCheckboxGroupInput(
         session, field_name, selected = character(0)
@@ -844,4 +854,42 @@ persist_crf_upload <- function(tmp_path, original_name, db_path, crf_code,
   file.copy(tmp_path, dest_path, overwrite = TRUE)
 
   file.path(rel_dir, dest_name)
+}
+
+
+#' Next Subject ID in Sequence (internal)
+#'
+#' Offers the ID a new subject would get. Subject IDs already in use
+#' (in `subjects`, and in `randomization_history` for a subject
+#' randomized but not yet saved) that end in digits are grouped by the
+#' text before the digits; the most common such prefix wins, and the
+#' next number after its highest is returned with the same zero
+#' padding, so `SIM040` gives `SIM041`.
+#'
+#' @param conn A DBI connection or pool.
+#' @return A character scalar, or `NULL` when no existing subject ID
+#'   ends in a number.
+#' @keywords internal
+next_subject_id <- function(conn) {
+  read_ids <- function(table) {
+    tryCatch(
+      as.character(DBI::dbGetQuery(
+        conn, sprintf('SELECT subject_id FROM %s', table))$subject_id),
+      error = function(e) character(0))
+  }
+  ids <- unique(c(read_ids('subjects'), read_ids('randomization_history')))
+  pattern <- '^(.*?)([0-9]+)$'
+  ids <- ids[!is.na(ids) & grepl(pattern, ids, perl = TRUE)]
+  if (length(ids) == 0) return(NULL)
+  prefix <- sub(pattern, '\\1', ids, perl = TRUE)
+  digits <- sub(pattern, '\\2', ids, perl = TRUE)
+  counts <- table(prefix)
+  top <- names(counts)[counts == max(counts)][1]
+  in_top <- prefix == top
+  number <- as.numeric(digits[in_top])
+  width <- max(nchar(digits[in_top]))
+  candidate <- function(k) sprintf('%s%0*.0f', top, width, k)
+  k <- max(number) + 1
+  while (candidate(k) %in% ids) k <- k + 1
+  candidate(k)
 }

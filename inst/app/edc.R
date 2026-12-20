@@ -386,6 +386,12 @@ output$edc_crf_fields <- renderUI({
         "tracking_id" %in% names(metadata)) {
     metadata$tracking_id$value <- zzedc:::next_manuscript_tracking_id(db_pool)
   }
+  # The Screening form enrolls new subjects, so it opens on the next
+  # free subject ID; every other form refers to an existing subject.
+  if (identical(crf_current_code(), "SCREENING") &&
+        "subject_id" %in% names(metadata)) {
+    metadata$subject_id$value <- zzedc:::next_subject_id(db_pool)
+  }
 
   # Treatment arm is never user-entered (see R/randomization_module.R):
   # randomization_group is a readonly_display field (R/renderpanels.R)
@@ -633,6 +639,21 @@ observeEvent(input$randomize_subject_btn, {
     )
     return(invisible(NULL))
   }
+  # The form's data-dictionary rules (e.g. "Eligible" only when every
+  # inclusion criterion is met) are otherwise checked only at save, and
+  # Randomize reads the form before it is saved.
+  rule_errors <- zzedc:::validate_dsl_rules(
+    db_pool, crf_current_code(), shiny::isolate(crf_live_field_data())
+  )
+  if (length(rule_errors) > 0) {
+    shiny::showNotification(
+      paste("Cannot randomize:",
+            paste(vapply(rule_errors, function(e) e$message, character(1)),
+                  collapse = "; ")),
+      type = "error", duration = 10
+    )
+    return(invisible(NULL))
+  }
   result <- zzedc::randomize_next_subject(
     db_pool, subject_id = input$subject_id,
     randomized_by = shiny::isolate(user_input$username) %||% user_input$user_id
@@ -749,6 +770,9 @@ dde_pending <- shiny::reactiveVal(NULL)
     if (!is.null(zzedc:::tracking_id_prefix_for_form(crf_code)) &&
           "tracking_id" %in% names(metadata)) {
       metadata$tracking_id$value <- zzedc:::next_manuscript_tracking_id(db_pool)
+    }
+    if (identical(crf_code, "SCREENING") && "subject_id" %in% names(metadata)) {
+      metadata$subject_id$value <- zzedc:::next_subject_id(db_pool)
     }
     zzedc:::reset_crf_field_inputs(session, metadata)
   } else {
