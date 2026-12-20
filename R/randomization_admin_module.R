@@ -254,7 +254,7 @@ randomization_admin_server <- function(id, db_pool = NULL, user_session = NULL) 
       choices <- if (nrow(grants) == 0) {
         c("None" = "")
       } else {
-        stats::setNames(grants$user_id, grants$user_id)
+        stats::setNames(grants$user_id, .username_for(.db(), grants$user_id))
       }
       updateSelectInput(session, "revoke_user", choices = choices)
     })
@@ -264,7 +264,13 @@ randomization_admin_server <- function(id, db_pool = NULL, user_session = NULL) 
       if (nrow(grants) == 0) {
         return(data.frame(Note = "No users currently have unblinded access."))
       }
-      grants
+      conn <- .db()
+      data.frame(
+        User = .username_for(conn, grants$user_id),
+        Granted = grants$granted_date,
+        `Granted by` = .username_for(conn, grants$granted_by),
+        check.names = FALSE
+      )
     })
 
     observeEvent(input$grant_btn, {
@@ -344,4 +350,28 @@ randomization_admin_server <- function(id, db_pool = NULL, user_session = NULL) 
 
     invisible(NULL)
   })
+}
+
+
+#' Usernames for user IDs, for display
+#'
+#' The grant panel listed internal IDs (`USER_<time>_<n>`), which an
+#' administrator cannot match to a person. Falls back to the ID itself
+#' when it has no `edc_users` row (a deleted account) or the lookup
+#' fails.
+#'
+#' @param conn A DBI connection.
+#' @param ids Character vector of user IDs.
+#' @return Character vector the length of `ids`.
+#' @keywords internal
+#' @noRd
+.username_for <- function(conn, ids) {
+  ids <- as.character(ids)
+  if (length(ids) == 0) return(character(0))
+  users <- tryCatch(
+    DBI::dbGetQuery(conn, "SELECT user_id, username FROM edc_users"),
+    error = function(e) data.frame(user_id = character(), username = character())
+  )
+  out <- users$username[match(ids, users$user_id)]
+  ifelse(is.na(out) | !nzchar(out %||% ""), ids, out)
 }
