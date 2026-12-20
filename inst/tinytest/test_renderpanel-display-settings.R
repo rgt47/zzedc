@@ -103,18 +103,37 @@ local({
     1
   )
 
-  # A form where every field already has its own distinct field_row
-  # (as some imports annotate every field, see renderPanel()'s own
-  # roxygen) still renders one field per visual row regardless of
-  # `columns` -- the cap only ever reduces fields-per-row, it never
-  # combines fields the form's own author put on separate rows.
+  # A form where every field has its own distinct field_row (how the
+  # Data_Dictionary import numbers fields) carries no author grouping,
+  # so its fields flow `columns` to a row at equal widths.
   metadata_one_per_row <- list(
     p = list(type = "text", label = "P", field_row = 1L, field_width = 100L),
-    q = list(type = "text", label = "Q", field_row = 2L, field_width = 100L)
+    q = list(type = "text", label = "Q", field_row = 2L, field_width = 100L),
+    r = list(type = "text", label = "R", field_row = 3L, field_width = 100L)
   )
-  result_opr <- renderPanel(names(metadata_one_per_row), metadata_one_per_row, columns = 3)
+  result_opr <- renderPanel(names(metadata_one_per_row), metadata_one_per_row, columns = 2)
   expect_equal(length(result_opr), 2,
-               info = "one field per design row stays one field per visual row even with columns=3")
+               info = "one field per design row flows two to a row with columns=2")
+  expect_equal(
+    regmatches(as.character(result_opr[[2]]),
+               gregexpr('col-sm-[0-9]+', as.character(result_opr[[2]])))[[1]],
+    'col-sm-6',
+    info = "a flowed field left alone on the last row keeps its column width")
+  result_opr3 <- renderPanel(names(metadata_one_per_row), metadata_one_per_row, columns = 3)
+  expect_equal(length(result_opr3), 1,
+               info = "three one-per-row fields share one row with columns=3")
+
+  # A form with any multi-field design row keeps its author's rows:
+  # its single-field rows are not merged.
+  metadata_mixed <- list(
+    p = list(type = "text", label = "P", field_row = 1L, field_width = 50L),
+    q = list(type = "text", label = "Q", field_row = 1L, field_width = 50L),
+    r = list(type = "text", label = "R", field_row = 2L, field_width = 100L),
+    s = list(type = "text", label = "S", field_row = 3L, field_width = 100L)
+  )
+  result_mixed <- renderPanel(names(metadata_mixed), metadata_mixed, columns = 3)
+  expect_equal(length(result_mixed), 3,
+               info = "author grouping present: rows stay as designed")
 })
 
 # (3) tooltip_mode = "expanded": the visible help-text element is
