@@ -1,5 +1,68 @@
 # zzedc (development version)
 
+## DSMB open and closed reports
+
+* **New `dsmb_report_data()`, `dsmb_report_html()`,
+  `dsmb_generate_report()` and `dsmb_read_spec()`.** From a study's
+  report spec (JSON), `dsmb_report_data()` builds the enrollment,
+  baseline, disposition, data completeness, exposure, and adverse-event
+  tables, with a cumulative enrollment figure; `dsmb_report_html()`
+  renders them as one HTML file that a browser prints to PDF, and
+  `dsmb_generate_report()` records an audit event and then writes the
+  file.
+* **Open and closed reports.** The open report pools treatments. The
+  closed report breaks safety and retention down by treatment
+  sequence and period, and is refused to a user without an unblinding
+  grant.
+* **A DSMB Reports tab** mounts the report module after login.
+
+## Eligibility exceptions (off by default)
+
+* **A recorded, single-use exception for one subject who fails
+  eligibility.** It is off unless the `eligibility_exceptions`
+  section of `config.yml` sets `enabled: true`; `roles` names who
+  may record one (default `Admin`). An exception is recorded on the
+  Randomization admin tab, with the criteria not met, the reason, and
+  the sponsor and IRB approval references and dates. Approval dates
+  may not be in the future, and a subject already randomized or with
+  an unused exception is refused. Recording it writes an audit record.
+* **The eligibility rules and the screening record are unchanged.**
+  The record stays "Not Eligible". Randomize proceeds for that subject
+  once, marks the exception used, and records a MAJOR ELIGIBILITY
+  protocol deviation flagged as reportable to the IRB and the sponsor.
+* **New vignette** `vignette("eligibility-exceptions")`: what to do
+  when an investigator wants to enroll a participant who does not meet
+  every criterion, with separate guidance for regulatory trials (EMA:
+  no waiver route; FDA: rare, with prior sponsor and IRB approval;
+  ICH E6(R3) 2.5) and for other studies, and the consequences for
+  analysis.
+
+## Data entry forms
+
+* **Randomize runs the form's validation rules first.** It reads the
+  screening form before the form is saved, so an entry that broke a
+  rule, such as `eligible` set to Eligible with a criterion not met,
+  could be randomized. It is now refused with the rule's message.
+* **The screening form proposes the next subject ID** in the study
+  sequence when it opens and after each save.
+* **After a save, select and radio fields reset to their default or to
+  nothing chosen,** not to their first choice.
+* **The multi-column display setting now applies to forms whose fields
+  are each their own design group.** `renderPanel()` placed such
+  fields one per row whatever `columns` was; it now fills rows of
+  `columns` fields. Forms with mixed groupings keep their rows.
+* **Fields with a `help_detail` show a Guidance link** under the
+  input that opens the detail window. Before, only the info icon
+  opened it, and that icon looks the same on every field.
+* **The hover tooltip no longer shows `help_detail` for a field with
+  no short help.** `field_config$help` partially matched
+  `help_detail`; the lookup is now exact.
+
+## Randomization admin
+
+* **The unblinded-access panel shows usernames,** in the grants table
+  and the revoke list, instead of internal user IDs.
+
 ## Monitoring plans: default dates in one time zone
 
 * **The default dates of `dsm_transition()`, `dsm_record_ico_decision()`
