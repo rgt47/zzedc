@@ -1,0 +1,278 @@
+---
+title: "Enrolling a Participant Who Does Not Meet the Eligibility Criteria"
+subtitle: "Recommended handling for regulatory trials and for other studies"
+author: "ZZedc Team"
+date: "`r Sys.Date()`"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Enrolling a Participant Who Does Not Meet the Eligibility Criteria}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(eval = FALSE)
+```
+
+# Summary
+
+An investigator sometimes wants to enroll a participant who misses one
+inclusion criterion or meets one exclusion criterion: a person a little
+outside the age range, a laboratory value just past a cutoff, a
+medication that was stopped a few days too late. The recommended
+handling is the same starting point for every study:
+
+1. Record the participant as not eligible, naming the criterion that
+   failed. Do not change a criterion answer so that the participant
+   passes.
+2. If the protocol allows rescreening (for example after a washout),
+   rescreen later on a new screening record.
+3. If suitable participants keep failing the same criterion, the
+   criterion is the problem: amend the protocol.
+
+What differs between studies is whether a one-time exception for a
+single participant is possible at all, and who must approve it. That
+depends on whether the study is a regulatory trial or another kind of
+study; each has its own section below.
+
+ZZedc enforces the first point. Its validation rules refuse
+`Eligible` unless every inclusion criterion is met and no exclusion
+criterion applies, and randomization requires `Eligible` (see "What ZZedc does").
+
+# What "eligible" means
+
+The eligibility field on a screening form records a fact: whether the
+participant meets the criteria in the approved protocol. It does not
+record a decision to enroll. Keeping that distinction is what makes
+eligibility auditable. A monitor, an inspector or the study
+statistician can compare the recorded criteria against the source
+documents and against the eligibility field, and every enrolled
+participant who did not meet the criteria is visible as such.
+
+For the same reason, avoid an "exception granted" item on the
+screening form that turns a failed criterion into `Eligible`. Such an
+item hides the deviation inside the eligibility record, and in the
+European Union it implements exactly the waiver system regulators
+reject (see the European Union section below). Some older case report form templates contain
+one; remove it or leave it without effect.
+
+# Regulatory trials
+
+This section applies to trials of drugs, biological products or
+devices conducted under a regulator's oversight: in the United States
+under an investigational new drug application (21 CFR part 312) or an
+investigational device exemption (21 CFR part 812), in the European
+Union under the Clinical Trials Regulation (EU) No 536/2014, in the
+United Kingdom under the MHRA, and under ICH E6 good clinical practice
+generally. If it is unclear whether a study falls here, treat it as a
+regulatory trial.
+
+ICH E6(R3) (section 2.5.4) states the general rule: the investigator
+should follow the protocol and deviate only where necessary to
+eliminate an immediate hazard to trial participants. Enrolling a
+participant is never needed to eliminate an immediate hazard, so that
+exception does not apply to eligibility.
+
+## European Union and United Kingdom: no exception route
+
+The European Medicines Agency's questions and answers on good clinical
+practice (section "GCP matters", question 1, revised March 2022) answer
+directly whether a sponsor may prospectively approve deviations from the
+inclusion or exclusion criteria, so-called protocol waivers. It may
+not. A change to the eligibility criteria is a significant change that
+must be submitted as a protocol amendment (a substantial modification)
+to the competent authority and the ethics committee. Systems in which
+investigators ask the sponsor's medical monitor for permission to
+enroll outside the criteria are not considered appropriate and may be
+judged non-compliant with GCP.
+
+Recommended handling:
+
+1. Record the participant as not eligible and do not enroll.
+2. If the criterion excludes people the trial should include, the
+   sponsor amends the protocol. Enroll such participants only after the
+   amendment is approved, and update the study's validation rules at
+   the same time (see "What ZZedc does").
+
+UK sponsors and institutions generally take the same position, and some
+treat enrolling a participant on a waiver as a serious breach that must
+be reported to the MHRA.
+
+## United States: a rare, approved, recorded deviation
+
+The FDA's draft guidance on protocol deviations (December 2024) allows
+an intentional departure from the protocol for a single participant,
+and gives enrolling a participant above the maximum age as its example.
+It also says such departures should be extremely rare, because the
+protocol should be written with appropriate flexibility, and it lists
+enrolling a participant in violation of key eligibility criteria as an
+important protocol deviation. The draft had not been finalized when
+this vignette was written.
+
+Recommended handling:
+
+1. Record the participant as not eligible on the failed criterion. Do
+   not mark the participant `Eligible`.
+2. The investigator asks the sponsor in writing. The sponsor should
+   consider whether a protocol amendment is the right answer instead,
+   particularly if similar requests have come from other sites.
+3. If the sponsor agrees, the investigator must obtain IRB approval
+   before enrolling (21 CFR 312.66 for drug trials; device trials have
+   corresponding requirements under part 812).
+4. Record the enrollment as an important protocol deviation of type
+   `ELIGIBILITY` (see "What ZZedc does"), with the sponsor and IRB approval
+   references and dates, and report it as the sponsor's procedures
+   require.
+5. The study statistician is told before the participant is randomized
+   (see "Consequences for analysis and reporting").
+
+# Other trials and studies
+
+This section applies to studies that are not under drug or device
+regulation: many behavioral and lifestyle intervention trials,
+academic trials of approved treatments that do not require an
+investigational new drug application, pilot studies, and experiments
+with human participants. These studies still run under an approved
+protocol, and the protocol still governs who may take part.
+
+Under the Common Rule (45 CFR 46.108(a)(3)(iii)), and under most
+institutional policies for studies outside it, changes to approved
+research may not be made without prior IRB review and approval, except
+to eliminate an apparent immediate hazard to participants. Enrolling a
+participant outside the approved criteria is such a change.
+
+Recommended handling:
+
+1. Record the participant as not eligible on the failed criterion.
+2. If the principal investigator wants to enroll the participant, ask
+   the IRB first. Some IRBs review a single-participant exception as a
+   minor modification; others require a protocol amendment. Funders may
+   have their own requirements; an NIH-funded clinical trial, for
+   example, usually reports deviations to its data and safety
+   monitoring body.
+3. If the IRB approves, enroll, and record the enrollment as a
+   protocol deviation of type `ELIGIBILITY` with the IRB
+   approval reference and date.
+4. Tell the study statistician.
+5. If the same criterion keeps excluding suitable participants, amend
+   the protocol instead of approving exceptions one at a time.
+
+For experiments that do not involve human participants, the same
+reasoning applies with the relevant oversight body (for example an
+institutional animal care and use committee) in place of the IRB.
+
+# Consequences for analysis and reporting
+
+A participant enrolled outside the criteria is analyzed in the
+treatment group they were randomized to: an intention-to-treat
+analysis includes them. The statistical analysis plan should state how
+such participants are handled in per-protocol or sensitivity analyses,
+and the trial report should list them. ICH E3 and its questions and
+answers treat eligibility deviations as important protocol deviations
+to be described in the clinical study report, and a data and safety
+monitoring board will usually see them in its deviation listings.
+
+# What ZZedc does
+
+**Validation rules.** A study's `validation_rules` table (a Google
+Sheets tab or `validation_rules.csv`) can tie the eligibility field to
+the criteria, so that `Eligible` is refused unless every criterion is
+met. For example, with inclusion items `inc1` and `inc2` and exclusion
+items `exc1` and `exc2` answered `Yes` or `No`:
+
+```
+rule_id:       ELIGIBLE_CRITERIA
+field_code:    eligible
+form_code:     screening
+rule_dsl:      if eligible == "Eligible" then inc1 == "Yes" and
+               inc2 == "Yes" and exc1 == "No" and exc2 == "No" endif
+error_message: Eligible requires every inclusion criterion answered Yes
+               and every exclusion criterion answered No
+```
+
+(`rule_dsl` is entered as a single line.) The rule is checked while
+data are entered, when the form is saved and when the participant is
+randomized. Further rules can check a criterion against the measured
+value it summarizes, for example `if inage == "Yes" then age >= 55
+endif`.
+
+A rule whose text does not parse is not enforced: ZZedc logs a warning
+and accepts every entry. Test a new or changed eligibility rule in the
+application before relying on it. A change to an eligibility rule
+should follow the protocol amendment it implements; ZZedc records the
+change and increments the rule's version.
+
+**Recording the deviation.** Record an approved enrollment outside the
+criteria with `create_protocol_deviation()`, using the `ELIGIBILITY`
+deviation type:
+
+```{r}
+create_protocol_deviation(
+  protocol_id = 1,
+  subject_id = "SUBJ-041",
+  deviation_type = "ELIGIBILITY",
+  severity = "MAJOR",
+  deviation_date = Sys.Date(),
+  description = paste(
+    "Enrolled at age 54 (protocol minimum 55).",
+    "Sponsor approval MM-2026-017 on 2026-12-01;",
+    "IRB approval 2026-12-08, reference IRB-123-A4."
+  ),
+  reported_by = "site_pi",
+  irb_reportable = TRUE,
+  sponsor_reportable = TRUE
+)
+```
+
+**Showing this guidance on the form.** A field's `help_detail` column in
+the data dictionary holds a longer explanation, shown when the person
+entering data clicks the information icon beside the field. Putting a
+short version of this vignette's recommendations in the eligibility
+field's `help_detail` keeps it in front of the coordinator at the moment
+the question arises.
+
+**Eligibility exceptions (United States route).** A study can turn on
+a recorded, single-use exception for one participant. It is off by
+default and must stay off for a trial under the EU Clinical Trials
+Regulation. In `config.yml`:
+
+```
+eligibility_exceptions:
+  enabled: true
+  roles: ["Admin"]
+```
+
+`roles` names who may record an exception; the default is Admin.
+Recording one (Admin menu, Admin, Randomization tab, "Eligibility
+Exceptions") requires the participant's subject ID, the criteria not
+met, the reason, and the sponsor's and the IRB's approval references
+and dates, none of them in the future. The person recording it is
+entering approvals given elsewhere, not giving them.
+
+The screening record stays `Not Eligible` and the eligibility rules
+are unchanged. When the participant is then randomized from the
+screening form, ZZedc finds the exception for that subject ID,
+randomizes, marks the exception used, and records a `MAJOR`
+`ELIGIBILITY` protocol deviation, reportable to the IRB and the
+sponsor, that cites both approvals. An exception covers one subject
+and can be used once.
+
+Two cautions. Choose the role with blinding in mind: a person who
+can see treatment assignments, or who could predict the next one,
+should not also decide who is admitted just before randomization.
+And an exception does not replace a protocol amendment when the same
+criterion keeps excluding suitable participants.
+
+# References
+
+- European Medicines Agency. Q&A: Good clinical practice (GCP).
+  Section "GCP matters", question 1 (revised March 2022).
+- US Food and Drug Administration. Protocol Deviations for Clinical
+  Investigations of Drugs, Biological Products, and Devices. Draft
+  guidance for industry, December 2024.
+- International Council for Harmonisation. E6(R3) Guideline for Good
+  Clinical Practice, Step 4, 6 January 2025, section 2.5.
+- International Council for Harmonisation. E3 Structure and Content of
+  Clinical Study Reports: Questions and Answers (R1), 2012.
+- 21 CFR 312.66 (assurance of IRB review).
+- 45 CFR 46.108(a)(3)(iii) (IRB review of changes in approved research).
