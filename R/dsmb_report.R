@@ -22,11 +22,17 @@
 #' Read and Check a DSMB Report Specification
 #'
 #' The specification is a JSON file naming what is study-specific. See
-#' `inst/dsmb-templates/dsmb_report_spec.example.json`.
+#' `inst/dsmb-templates/dsmb_report_spec.example.json`
+#' (`system.file('dsmb-templates', package = 'zzedc')`).
+#'
+#' Labels may be left out. A treatment without `ab` gets the next letter
+#' (A, B, ...) in the order the treatments are listed, one without
+#' `name` gets its key, and an arm sequence without `label` gets the
+#' `ab` letters of its treatments in period order, such as `AB`.
 #'
 #' @param path Path to a JSON file, or an already-parsed list.
-#' @return The specification, a list. Stops with a message naming the
-#'   first problem found.
+#' @return The specification, a list, with missing labels filled in. Stops
+#'   with a message naming the first problem found.
 #' @export
 dsmb_read_spec <- function(path) {
   spec <- if (is.list(path)) {
@@ -60,6 +66,27 @@ dsmb_read_spec <- function(path) {
       stop('Arm ', arm, ' names a treatment that is not defined',
            call. = FALSE)
     }
+  }
+  tr_keys <- names(spec$treatments)
+  if (length(tr_keys) > length(LETTERS)) {
+    stop('A specification may define at most 26 treatments', call. = FALSE)
+  }
+  for (i in seq_along(tr_keys)) {
+    t <- spec$treatments[[tr_keys[i]]] %||% list()
+    t$ab <- t$ab %||% LETTERS[i]
+    t$name <- t$name %||% tr_keys[i]
+    spec$treatments[[tr_keys[i]]] <- t
+  }
+  abs <- vapply(spec$treatments, function(t) as.character(t$ab), character(1))
+  if (anyDuplicated(abs) > 0) {
+    stop('Two treatments have the same ab label: ',
+         abs[anyDuplicated(abs)], call. = FALSE)
+  }
+  for (arm in names(spec$arm_sequences)) {
+    s <- spec$arm_sequences[[arm]]
+    s$label <- s$label %||%
+      paste(abs[unlist(s$treatments)], collapse = '')
+    spec$arm_sequences[[arm]] <- s
   }
   spec
 }
@@ -503,6 +530,10 @@ dsmb_report_data <- function(conn, spec, type = c('open', 'closed'),
   if (!label_style %in% .dsmb_label_styles) {
     return(list(success = FALSE, error = paste(
       'label_style must be one of:', paste(.dsmb_label_styles, collapse = ', '))))
+  }
+  spec <- tryCatch(dsmb_read_spec(spec), error = function(e) e)
+  if (inherits(spec, 'error')) {
+    return(list(success = FALSE, error = conditionMessage(spec)))
   }
   closed <- identical(type, 'closed')
   if (closed) {

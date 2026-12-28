@@ -15,6 +15,16 @@
   sequence and period, and is refused to a user without an unblinding
   grant.
 * **A DSMB Reports tab** mounts the report module after login.
+* **Treatment and sequence labels may be left out of the spec.**
+  A closed report from a spec without `ab`, `name`, or an arm's
+  `label` stopped with "values must be length 1". `dsmb_read_spec()`
+  now fills them in: `ab` with letters in listed order, `name` with
+  the treatment key, and the sequence label with the arm's `ab`
+  letters. It refuses two treatments with the same `ab`.
+  `dsmb_report_data()` reads its spec through `dsmb_read_spec()` and
+  returns `success = FALSE` with the reason for a spec it refuses.
+* **An example spec ships in `inst/dsmb-templates/`**: a parallel
+  two-arm trial with a README describing each key.
 
 ## Eligibility exceptions (off by default)
 

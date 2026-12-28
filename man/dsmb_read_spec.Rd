@@ -10,10 +10,17 @@ dsmb_read_spec(path)
 \item{path}{Path to a JSON file, or an already-parsed list.}
 }
 \value{
-The specification, a list. Stops with a message naming the
-first problem found.
+The specification, a list, with missing labels filled in. Stops
+with a message naming the first problem found.
 }
 \description{
 The specification is a JSON file naming what is study-specific. See
-\code{inst/dsmb-templates/dsmb_report_spec.example.json}.
+\code{inst/dsmb-templates/dsmb_report_spec.example.json}
+(\code{system.file('dsmb-templates', package = 'zzedc')}).
+}
+\details{
+Labels may be left out. A treatment without \code{ab} gets the next letter
+(A, B, ...) in the order the treatments are listed, one without
+\code{name} gets its key, and an arm sequence without \code{label} gets the
+\code{ab} letters of its treatments in period order, such as \code{AB}.
 }

@@ -150,6 +150,13 @@ bad <- spec_list(); bad$segments[[2]]$phase <- "nonsense"
 expect_error(dsmb_read_spec(bad), "phase", info = "unknown phase refused")
 bad <- spec_list(); bad$arm_sequences[["1"]]$treatments <- list("active")
 expect_error(dsmb_read_spec(bad), "treatments for", info = "arm needs one treatment per period")
+ex_path <- system.file("dsmb-templates", "dsmb_report_spec.example.json",
+                       package = "zzedc")
+if (nzchar(ex_path)) {
+  ex <- dsmb_read_spec(ex_path)
+  expect_equal(ex$study_id, "EXAMPLE-001", info = "shipped example spec reads")
+  expect_equal(length(ex$arm_sequences), 2L)
+}
 bad <- spec_list(); bad$disposition <- NULL
 expect_error(dsmb_read_spec(bad), "lacks", info = "missing section named")
 
@@ -201,6 +208,38 @@ expect_true(all(c("A: subjects", "B: subjects") %in% names(ab$ae_summary)),
 expect_false(dsmb_report_data(conn, spec, "closed", as_of = as_of,
                               user_id = "stat1", label_style = "x")$success,
              info = "unknown label style refused")
+
+# Labels left out of the spec are filled in, not an error.
+bare <- spec
+bare$treatments <- list(active = list(), placebo = list())
+bare$arm_sequences[["1"]]$label <- NULL
+bare$arm_sequences[["0"]]$label <- NULL
+filled <- dsmb_read_spec(bare)
+expect_equal(filled$treatments$active$ab, "A",
+             info = "missing ab: letters in listed order")
+expect_equal(filled$treatments$placebo$ab, "B")
+expect_equal(filled$treatments$placebo$name, "placebo",
+             info = "missing name: the treatment key")
+expect_equal(filled$arm_sequences[["1"]]$label, "AB",
+             info = "missing sequence label: ab letters in period order")
+expect_equal(filled$arm_sequences[["0"]]$label, "BA")
+bare_ab <- dsmb_report_data(conn, bare, "closed", as_of = as_of,
+                            user_id = "stat1")
+expect_true(bare_ab$success, info = "closed report built from unlabeled spec")
+expect_true(all(c("A: subjects", "B: subjects") %in% names(bare_ab$ae_summary)))
+expect_true(all(bare_ab$ae_listing$sequence %in% c("AB", "BA", NA)),
+            info = "sequence labels derived")
+bare_nm <- dsmb_report_data(conn, bare, "closed", as_of = as_of,
+                            user_id = "stat1", label_style = "active_placebo")
+expect_true(bare_nm$success, info = "named labels fall back to the keys")
+expect_true("active: subjects" %in% names(bare_nm$ae_summary))
+dup <- spec; dup$treatments$placebo$ab <- "A"
+expect_error(dsmb_read_spec(dup), "same ab label",
+             info = "duplicate ab labels refused")
+bad_res <- dsmb_report_data(conn, dup, "closed", as_of = as_of,
+                            user_id = "stat1")
+expect_false(bad_res$success, info = "bad spec returns success = FALSE")
+expect_true(grepl("same ab label", bad_res$error))
 
 # --- open report carries nothing from the arms ---------------------------
 open <- dsmb_report_data(conn, spec, "open", as_of = as_of)

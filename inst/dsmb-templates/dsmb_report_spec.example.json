@@ -1,0 +1,48 @@
+{
+  "study_id": "EXAMPLE-001",
+  "study_name": "Example parallel-group trial",
+  "protocol_code": "EXAMPLE-PROTOCOL-V1",
+  "enrollment_target": 120,
+  "baseline_visit": "BL",
+  "segments": [
+    {"label": "Screening to baseline", "from": "SCR", "to": "BL",
+     "period": null, "phase": "pre_treatment"},
+    {"label": "Treatment", "from": "BL", "to": "W12", "period": 1,
+     "phase": "treatment"},
+    {"label": "Follow-up", "from": "W12", "to": null, "period": null,
+     "phase": "off_treatment"}
+  ],
+  "arm_sequences": {
+    "1": {"label": "Arm 1", "treatments": ["active"]},
+    "2": {"label": "Arm 2", "treatments": ["control"]}
+  },
+  "treatments": {
+    "active": {"ab": "A", "name": "Active"},
+    "control": {"ab": "B", "name": "Control"}
+  },
+  "disposition": {
+    "form": "study_completion",
+    "status_field": "completion_status",
+    "date_field": "completion_date",
+    "reason_field": "discontinuation_reason",
+    "last_visit_field": "last_visit_completed",
+    "values": {
+      "Completed": "Completed",
+      "In study": "Ongoing",
+      "Withdrawn": "Withdrew consent",
+      "Lost to follow-up": "Lost to follow-up",
+      "Deceased": "Died"
+    }
+  },
+  "assessments": [
+    {"label": "Primary outcome", "form": "outcomes",
+     "field": "primary_score", "visits": ["BL", "W4", "W8", "W12"]},
+    {"label": "Quality of life", "form": "outcomes",
+     "field": "qol_total", "visits": ["BL", "W12"]}
+  ],
+  "baseline_characteristics": {
+    "form": "baseline",
+    "numeric": ["age", "weight_kg"],
+    "categorical": ["sex", "site"]
+  }
+}
