@@ -192,3 +192,27 @@ local({
   expect_true(grepl("b_extra_widget", as.character(grouped[[1]])),
               info = "extra_tags still lands on field b even once columns>1 groups fields into fluidRow()")
 })
+
+# A field with help_detail gets a visible Guidance link that names the
+# field; a field without it gets none (the icon alone gave no sign that
+# more help existed).
+local({
+  meta <- list(
+    eligible = list(type = "radio", label = "Overall eligibility",
+                    choices = c("Eligible", "Not Eligible"),
+                    help_detail = "Long guidance text.",
+                    help = "Short hint."),
+    age = list(type = "numeric", label = "Age")
+  )
+  html <- as.character(shiny::tagList(renderPanel(names(meta), meta)))
+  expect_true(grepl('class="field-help-detail-link[^"]*" data-field="eligible"', html),
+              info = "help_detail field shows a Guidance link for that field")
+  expect_equal(lengths(regmatches(html, gregexpr("field-help-detail-link", html))), 1L,
+               info = "a field without help_detail gets no Guidance link")
+  expect_false(grepl("Long guidance text", html, fixed = TRUE),
+               info = "the detail text itself is still not sent in the markup")
+  meta$eligible$help <- NULL
+  html2 <- as.character(shiny::tagList(renderPanel(names(meta), meta)))
+  expect_false(grepl("Long guidance text", html2, fixed = TRUE),
+               info = "with no short help, the tooltip does not fall back to help_detail")
+})

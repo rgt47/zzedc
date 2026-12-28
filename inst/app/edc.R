@@ -173,6 +173,12 @@ viscode_rv <- shiny::reactiveVal(1L)
     # only request it, not toggle a pin it doesn't have.
     tags$script(shiny::HTML(
       "document.addEventListener('click', function(e) {",
+      "  var link = e.target.closest('.field-help-detail-link');",
+      "  if (link) {",
+      "    e.preventDefault();",
+      "    Shiny.setInputValue('field_help_detail_click', link.getAttribute('data-field'), {priority: 'event'});",
+      "    return;",
+      "  }",
       "  var icon = e.target.closest('.field-hint-icon');",
       "  document.querySelectorAll('.field-hint-icon--pinned').forEach(function(el) {",
       "    if (el !== icon) el.classList.remove('field-hint-icon--pinned');",

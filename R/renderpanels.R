@@ -104,7 +104,10 @@ renderPanel <- function(fields, field_metadata = NULL, columns = 1,
     # Extract common properties
     label <- field_config$label %||% field_name
     required <- field_config$required %||% FALSE
-    help_text <- field_config$help %||% NULL
+    # [[ ]], not $: `$` partially matches `help` to `help_detail`, which
+    # put the whole long help into the hover tooltip of a field that
+    # has no short help.
+    help_text <- field_config[["help"]] %||% NULL
 
     # Format label with required indicator
     if (required) {
@@ -378,6 +381,20 @@ renderPanel <- function(fields, field_metadata = NULL, columns = 1,
       NULL
     }
 
+    # The icon alone did not show that a field has more to say: it
+    # looks the same on every field. A visible link under the input
+    # opens the same help_detail window (the click handler in
+    # inst/app/edc.R).
+    detail_link <- if (has_detail) {
+      tags$a(
+        href = "#", class = "field-help-detail-link small d-inline-block mt-1",
+        `data-field` = field_name,
+        bsicons::bs_icon("journal-text"), " Guidance"
+      )
+    } else {
+      NULL
+    }
+
     field_div <- tags$div(
       id = field_name,
       `data-field` = field_name,
@@ -385,7 +402,8 @@ renderPanel <- function(fields, field_metadata = NULL, columns = 1,
       class = "form-field-wrapper mb-3",
       field_input,
       hint_icon,
-      expanded_help
+      expanded_help,
+      detail_link
     )
 
     # Extra per-field UI (e.g. a custom widget's trigger control,
