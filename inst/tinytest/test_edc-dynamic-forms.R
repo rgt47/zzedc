@@ -329,10 +329,20 @@ if (requireNamespace("RSQLite", quietly = TRUE) &&
     expect_equal(sess$calls$tracking_id$value, "")
     expect_equal(sess$calls$count$value, "NA",
                  info = "numeric fields reset to NA, not 0 or blank")
-    expect_equal(sess$calls$status$value, "ideation",
-                 info = "select fields reset to their first choice")
-    expect_equal(sess$calls$priority$value, "low",
-                 info = "radio fields reset to their first choice")
+    expect_equal(sess$calls$status$value, "",
+                 info = "select fields reset to the blank placeholder, not their first choice")
+    expect_equal(sess$calls$priority$value, character(0),
+                 info = "radio fields reset to nothing selected, not their first choice")
+    sess_default <- make_fake_session()
+    zzedc:::reset_crf_field_inputs(sess_default, list(
+      status = list(type = "select", value = "submitted",
+                    choices = c(Ideation = "ideation", Submitted = "submitted")),
+      priority = list(type = "radio", value = "high",
+                      choices = c(Low = "low", High = "high"))))
+    expect_equal(sess_default$calls$status$value, "submitted",
+                 info = "a select field with a default resets to that default")
+    expect_equal(sess_default$calls$priority$value, "high",
+                 info = "a radio field with a default resets to that default")
     expect_equal(sess$calls$tags$value, character(0),
                  info = "checkbox-group fields reset to nothing selected")
     expect_equal(sess$calls$note$value, "",

@@ -380,6 +380,21 @@ initialize_traditional_server <- function(input, output, session) {
     }, once = TRUE, ignoreInit = TRUE)
   }
 
+  # DSMB open and closed reports: mounted on first login. The closed
+  # report is gated inside the module by an unblinding grant.
+  dsmb_report_server_fn <- tryCatch(
+    utils::getFromNamespace("dsmb_report_server", "zzedc"),
+    error = function(e) NULL
+  )
+  if (!is.null(dsmb_report_server_fn)) {
+    shiny::observeEvent(isTRUE(user_input$authenticated), {
+      if (isTRUE(user_input$authenticated)) {
+        dsmb_report_server_fn("dsmb_reports", db_pool = db_pool,
+                              user_session = user_input)
+      }
+    }, once = TRUE, ignoreInit = TRUE)
+  }
+
   # Data corrections and the validation-rule editor. Both modules
   # create or read their own tables, so those tables are ensured here
   # (idempotent DDL, not data exposure, so it runs unconditionally).

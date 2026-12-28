@@ -28,10 +28,11 @@ equal \code{field_row} (a design-time grouping), and any such group
 longer than \code{columns} is further split into consecutive chunks
 of at most \code{columns} fields, in order. A form whose fields each
 have a distinct \code{field_row} (one field per design row, which is
-how some imports annotate every field) therefore still renders
-one field per visual row regardless of \code{columns} -- \code{columns}
-only ever reduces how many fields share a row, it never combines
-fields the form's own author put on separate rows. Each chunk
+how the Data_Dictionary import numbers every field) carries no
+author grouping, so its fields flow \code{columns} to a row, each
+\verb{12 \\\%/\\\% columns} wide. On a form with any multi-field design
+row, \code{columns} only ever reduces how many fields share a row; it
+never combines fields the author put on separate rows. Each chunk
 becomes one \code{shiny::fluidRow()}; within it, a field's
 \code{shiny::column()} width (out of 12) is \code{field_width} (a
 percentage, default \code{100}) scaled against the chunk's total:

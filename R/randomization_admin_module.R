@@ -73,6 +73,10 @@ randomization_admin_ui <- function(id) {
     uiOutput(ns("imbalance_display")),
     hr(),
 
+    # Shown only when the study turns eligibility exceptions on
+    # (R/eligibility_exceptions.R).
+    uiOutput(ns("exceptions_panel")),
+
     h4("Emergency Unblind"),
     p(class = "text-muted",
       "Reveals one subject's treatment arm immediately, for a",
@@ -254,7 +258,7 @@ randomization_admin_server <- function(id, db_pool = NULL, user_session = NULL) 
       choices <- if (nrow(grants) == 0) {
         c("None" = "")
       } else {
-        stats::setNames(grants$user_id, grants$user_id)
+        stats::setNames(grants$user_id, .username_for(.db(), grants$user_id))
       }
       updateSelectInput(session, "revoke_user", choices = choices)
     })
@@ -264,7 +268,13 @@ randomization_admin_server <- function(id, db_pool = NULL, user_session = NULL) 
       if (nrow(grants) == 0) {
         return(data.frame(Note = "No users currently have unblinded access."))
       }
-      grants
+      conn <- .db()
+      data.frame(
+        User = .username_for(conn, grants$user_id),
+        Granted = grants$granted_date,
+        `Granted by` = .username_for(conn, grants$granted_by),
+        check.names = FALSE
+      )
     })
 
     observeEvent(input$grant_btn, {
@@ -342,6 +352,120 @@ randomization_admin_server <- function(id, db_pool = NULL, user_session = NULL) 
       tags$div(class = "alert alert-warning mt-2", val)
     })
 
+    exceptions_refresh <- reactiveVal(0)
+
+    output$exceptions_panel <- renderUI({
+      guard$require()
+      settings <- .eligibility_exception_settings()
+      shiny::req(settings$enabled)
+      tagList(
+        h4("Eligibility Exceptions"),
+        p(class = "text-muted",
+          "Records the sponsor's and the IRB's prior approval to enroll one",
+          "participant who does not meet an eligibility criterion. The",
+          "screening record stays \"Not Eligible\"; the exception lets the",
+          "Randomize button proceed for that subject once, and randomizing",
+          "records an ELIGIBILITY protocol deviation. In a real trial the",
+          "approvers are the sponsor and the IRB, not the person entering",
+          "them here, and a trial under the EU Clinical Trials Regulation",
+          "has no such route. May be granted by:",
+          paste(settings$roles, collapse = ", "), "."),
+        fluidRow(
+          column(4, textInput(ns("exc_subject_id"), "Subject ID")),
+          column(8, textInput(ns("exc_criteria"), "Criteria not met"))
+        ),
+        textAreaInput(ns("exc_reason"),
+                      "Reason for enrolling (required, min. 10 characters)",
+                      rows = 2, width = "100%"),
+        fluidRow(
+          column(3, textInput(ns("exc_sponsor_ref"), "Sponsor approval ref.")),
+          column(3, dateInput(ns("exc_sponsor_date"), "Sponsor approval date",
+                              value = NA)),
+          column(3, textInput(ns("exc_irb_ref"), "IRB approval ref.")),
+          column(3, dateInput(ns("exc_irb_date"), "IRB approval date",
+                              value = NA))
+        ),
+        actionButton(ns("exc_grant_btn"), "Record Eligibility Exception",
+                     class = "btn btn-outline-warning"),
+        tableOutput(ns("exceptions_table")),
+        hr()
+      )
+    })
+
+    observeEvent(input$exc_grant_btn, {
+      settings <- .eligibility_exception_settings()
+      guard$require_action("grant an eligibility exception",
+                           roles = settings$roles)
+      conn <- .db()
+      shiny::req(conn)
+      date_or_na <- function(d) if (length(d) == 0) NA else as.character(d)
+      result <- grant_eligibility_exception(
+        conn, subject_id = input$exc_subject_id,
+        failed_criteria = input$exc_criteria, reason = input$exc_reason,
+        sponsor_approval_ref = input$exc_sponsor_ref,
+        sponsor_approval_date = date_or_na(input$exc_sponsor_date),
+        irb_approval_ref = input$exc_irb_ref,
+        irb_approval_date = date_or_na(input$exc_irb_date),
+        granted_by = .actor_user_id(), actor_role = .actor_role()
+      )
+      if (isTRUE(result$success)) {
+        shiny::showNotification(paste0(
+          "Eligibility exception recorded for ", trimws(input$exc_subject_id),
+          ". Record the subject as Not Eligible and randomize from the",
+          " Screening form."), type = "message", duration = 10)
+        exceptions_refresh(exceptions_refresh() + 1)
+      } else {
+        shiny::showNotification(
+          paste("Could not record the exception:", result$error),
+          type = "error", duration = 10)
+      }
+    })
+
+    output$exceptions_table <- renderTable({
+      guard$require()
+      exceptions_refresh()
+      refresh()
+      conn <- .db()
+      shiny::req(conn)
+      ex <- list_eligibility_exceptions(conn)
+      if (nrow(ex) == 0) {
+        return(data.frame(Note = "No eligibility exceptions recorded."))
+      }
+      data.frame(
+        Subject = ex$subject_id,
+        `Criteria not met` = ex$failed_criteria,
+        Sponsor = paste(ex$sponsor_approval_ref, ex$sponsor_approval_date),
+        IRB = paste(ex$irb_approval_ref, ex$irb_approval_date),
+        `Recorded by` = .username_for(conn, ex$granted_by),
+        Status = ex$status,
+        check.names = FALSE
+      )
+    })
+
     invisible(NULL)
   })
+}
+
+
+#' Usernames for user IDs, for display
+#'
+#' The grant panel listed internal IDs (`USER_<time>_<n>`), which an
+#' administrator cannot match to a person. Falls back to the ID itself
+#' when it has no `edc_users` row (a deleted account) or the lookup
+#' fails.
+#'
+#' @param conn A DBI connection.
+#' @param ids Character vector of user IDs.
+#' @return Character vector the length of `ids`.
+#' @keywords internal
+#' @noRd
+.username_for <- function(conn, ids) {
+  ids <- as.character(ids)
+  if (length(ids) == 0) return(character(0))
+  users <- tryCatch(
+    DBI::dbGetQuery(conn, "SELECT user_id, username FROM edc_users"),
+    error = function(e) data.frame(user_id = character(), username = character())
+  )
+  out <- users$username[match(ids, users$user_id)]
+  ifelse(is.na(out) | !nzchar(out %||% ""), ids, out)
 }

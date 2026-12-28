@@ -173,6 +173,12 @@ viscode_rv <- shiny::reactiveVal(1L)
     # only request it, not toggle a pin it doesn't have.
     tags$script(shiny::HTML(
       "document.addEventListener('click', function(e) {",
+      "  var link = e.target.closest('.field-help-detail-link');",
+      "  if (link) {",
+      "    e.preventDefault();",
+      "    Shiny.setInputValue('field_help_detail_click', link.getAttribute('data-field'), {priority: 'event'});",
+      "    return;",
+      "  }",
       "  var icon = e.target.closest('.field-hint-icon');",
       "  document.querySelectorAll('.field-hint-icon--pinned').forEach(function(el) {",
       "    if (el !== icon) el.classList.remove('field-hint-icon--pinned');",
@@ -385,6 +391,12 @@ output$edc_crf_fields <- renderUI({
   if (!is.null(zzedc:::tracking_id_prefix_for_form(crf_current_code())) &&
         "tracking_id" %in% names(metadata)) {
     metadata$tracking_id$value <- zzedc:::next_manuscript_tracking_id(db_pool)
+  }
+  # The Screening form enrolls new subjects, so it opens on the next
+  # free subject ID; every other form refers to an existing subject.
+  if (identical(crf_current_code(), "SCREENING") &&
+        "subject_id" %in% names(metadata)) {
+    metadata$subject_id$value <- zzedc:::next_subject_id(db_pool)
   }
 
   # Treatment arm is never user-entered (see R/randomization_module.R):
@@ -626,17 +638,50 @@ observeEvent(input$randomize_subject_btn, {
     shiny::showNotification("Enter a Subject ID first.", type = "error")
     return(invisible(NULL))
   }
-  if (!identical(input$eligible, "Eligible")) {
-    shiny::showNotification(
-      "Set Overall Eligibility to \"Eligible\" before randomizing.",
-      type = "error"
-    )
+  # The form's data-dictionary rules (e.g. "Eligible" only when every
+  # inclusion criterion is met) are otherwise checked only at save, and
+  # Randomize reads the form before it is saved. A subject recorded
+  # "Not Eligible" may be randomized only under an approved
+  # eligibility exception, looked up here from the database (never
+  # from an input value) and only when the study has them turned on.
+  rule_errors <- zzedc:::validate_dsl_rules(
+    db_pool, crf_current_code(), shiny::isolate(crf_live_field_data())
+  )
+  exc_settings <- zzedc:::.eligibility_exception_settings()
+  exception <- if (exc_settings$enabled) {
+    zzedc:::active_eligibility_exception(db_pool, input$subject_id)
+  } else {
+    NULL
+  }
+  decision <- zzedc:::randomization_eligibility_decision(
+    input$eligible, rule_errors, exception, exc_settings$enabled
+  )
+  if (!decision$ok) {
+    shiny::showNotification(decision$message, type = "error", duration = 10)
     return(invisible(NULL))
   }
   result <- zzedc::randomize_next_subject(
     db_pool, subject_id = input$subject_id,
     randomized_by = shiny::isolate(user_input$username) %||% user_input$user_id
   )
+  if (isTRUE(result$success) && decision$use_exception) {
+    used <- zzedc:::use_eligibility_exception(
+      db_pool, exception,
+      used_by = shiny::isolate(user_input$username) %||% user_input$user_id
+    )
+    if (!isTRUE(used$success)) {
+      shiny::showNotification(
+        paste("Subject randomized, but the eligibility deviation was not",
+              "recorded:", used$error, "Tell the data manager."),
+        type = "error", duration = NULL
+      )
+    } else {
+      shiny::showNotification(
+        "Randomized under an eligibility exception; deviation recorded.",
+        type = "warning", duration = 10
+      )
+    }
+  }
   if (isTRUE(result$success)) {
     shiny::showNotification("Subject randomized.", type = "message")
     randomize_refresh(randomize_refresh() + 1)
@@ -749,6 +794,9 @@ dde_pending <- shiny::reactiveVal(NULL)
     if (!is.null(zzedc:::tracking_id_prefix_for_form(crf_code)) &&
           "tracking_id" %in% names(metadata)) {
       metadata$tracking_id$value <- zzedc:::next_manuscript_tracking_id(db_pool)
+    }
+    if (identical(crf_code, "SCREENING") && "subject_id" %in% names(metadata)) {
+      metadata$subject_id$value <- zzedc:::next_subject_id(db_pool)
     }
     zzedc:::reset_crf_field_inputs(session, metadata)
   } else {

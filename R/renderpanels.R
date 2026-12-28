@@ -18,10 +18,11 @@
 #'   longer than `columns` is further split into consecutive chunks
 #'   of at most `columns` fields, in order. A form whose fields each
 #'   have a distinct `field_row` (one field per design row, which is
-#'   how some imports annotate every field) therefore still renders
-#'   one field per visual row regardless of `columns` -- `columns`
-#'   only ever reduces how many fields share a row, it never combines
-#'   fields the form's own author put on separate rows. Each chunk
+#'   how the Data_Dictionary import numbers every field) carries no
+#'   author grouping, so its fields flow `columns` to a row, each
+#'   `12 \%/\% columns` wide. On a form with any multi-field design
+#'   row, `columns` only ever reduces how many fields share a row; it
+#'   never combines fields the author put on separate rows. Each chunk
 #'   becomes one `shiny::fluidRow()`; within it, a field's
 #'   `shiny::column()` width (out of 12) is `field_width` (a
 #'   percentage, default `100`) scaled against the chunk's total:
@@ -103,7 +104,10 @@ renderPanel <- function(fields, field_metadata = NULL, columns = 1,
     # Extract common properties
     label <- field_config$label %||% field_name
     required <- field_config$required %||% FALSE
-    help_text <- field_config$help %||% NULL
+    # [[ ]], not $: `$` partially matches `help` to `help_detail`, which
+    # put the whole long help into the hover tooltip of a field that
+    # has no short help.
+    help_text <- field_config[["help"]] %||% NULL
 
     # Format label with required indicator
     if (required) {
@@ -377,6 +381,20 @@ renderPanel <- function(fields, field_metadata = NULL, columns = 1,
       NULL
     }
 
+    # The icon alone did not show that a field has more to say: it
+    # looks the same on every field. A visible link under the input
+    # opens the same help_detail window (the click handler in
+    # inst/app/edc.R).
+    detail_link <- if (has_detail) {
+      tags$a(
+        href = "#", class = "field-help-detail-link small d-inline-block mt-1",
+        `data-field` = field_name,
+        bsicons::bs_icon("journal-text"), " Guidance"
+      )
+    } else {
+      NULL
+    }
+
     field_div <- tags$div(
       id = field_name,
       `data-field` = field_name,
@@ -384,7 +402,8 @@ renderPanel <- function(fields, field_metadata = NULL, columns = 1,
       class = "form-field-wrapper mb-3",
       field_input,
       hint_icon,
-      expanded_help
+      expanded_help,
+      detail_link
     )
 
     # Extra per-field UI (e.g. a custom widget's trigger control,
@@ -411,6 +430,12 @@ renderPanel <- function(fields, field_metadata = NULL, columns = 1,
   }, integer(1))
   row_breaks <- cumsum(c(TRUE, diff(field_rows) != 0))
   design_groups <- split(seq_along(fields), row_breaks)
+  # A form on which no design row holds more than one field carries no
+  # layout from its author: the Data_Dictionary import numbers every
+  # field's row by its order. Its fields flow `columns` to a row, at
+  # equal widths, rather than staying one per row.
+  flow <- all(lengths(design_groups) == 1L)
+  if (flow) design_groups <- list(seq_along(fields))
 
   visual_rows <- list()
   for (g in design_groups) {
@@ -429,7 +454,11 @@ renderPanel <- function(fields, field_metadata = NULL, columns = 1,
       as.numeric((field_metadata[[fields[i]]]$field_width %||% 100)[1])
     }, numeric(1))
     denom <- max(100, sum(widths_pct))
-    col_widths <- pmax(1L, as.integer(floor(12 * widths_pct / denom)))
+    col_widths <- if (flow) {
+      rep(as.integer(12 %/% columns), length(idx))
+    } else {
+      pmax(1L, as.integer(floor(12 * widths_pct / denom)))
+    }
 
     cols <- lapply(seq_along(idx), function(k) {
       shiny::column(width = col_widths[k], field_units[[idx[k]]])

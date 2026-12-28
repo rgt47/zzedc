@@ -87,6 +87,10 @@ if (is.null(cfg)) {
 # configuration (zzedc::resolve_auth_salt()).
 options(zzedc.auth_salt = zzedc::resolve_auth_salt(cfg))
 
+# Eligibility exceptions (R/eligibility_exceptions.R): off unless the
+# study's config.yml turns them on and names who may grant one.
+options(zzedc.eligibility_exceptions = cfg$eligibility_exceptions)
+
 # Get working directory (where user launched from)
 work_dir <- Sys.getenv("ZZEDC_WORK_DIR", getwd())
 

@@ -10,7 +10,7 @@ the reference material.
 This file is excluded from the package build (see
 `.Rbuildignore`) and exists only as an internal index.
 
-## Final 10 vignettes
+## Final 11 vignettes
 
 | File | Words | Role |
 |---|---:|---|
@@ -24,8 +24,9 @@ This file is excluded from the package build (see
 | `setup-wizard-guide.Rmd` | 347 | Brief reference for the in-app web setup wizard as an alternative to the Google Sheets path. |
 | `zzedc-whitepaper.Rmd` | 2,845 | Executive overview: positioning, architecture in one diagram, audit chain, deployment patterns, where the package boundary ends. The full long-form whitepaper lives at `../docs/whitepaper/whitepaper.Rmd`. |
 | `editing-data-entries.Rmd` | ~700 | Focused reference, added 2026-11-17: how to edit a value already stored in `data_entries` (or any other table) via the `create_correction_request()` / `approve_correction()` / `apply_correction()` API, for scripts that write directly against a study database outside the Shiny app. Not an entry point; cross-referenced from Content-Author Guide section 6.2. |
+| `eligibility-exceptions.Rmd` | ~1800 | Focused reference, added 2026-12-20: what to do when an investigator wants to enroll a participant who fails an inclusion or exclusion criterion, with separate guidance for regulatory trials (EMA, FDA, ICH E6(R3)) and other studies, and what ZZedc enforces. Its short form can go in the eligibility field's `help_detail`. |
 
-Total active: ~30,000 words across 10 vignettes.
+Total active: ~30,000 words across 11 vignettes.
 
 ## Consolidation history (2026-04-30)
 
