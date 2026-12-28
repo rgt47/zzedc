@@ -70,8 +70,8 @@
 .dsmb_enrollment_figure <- function(curve) {
   if (is.null(curve) || nrow(curve) < 2) return(NULL)
   tryCatch({
-    p <- ggplot2::ggplot(curve, ggplot2::aes(x = month_end)) +
-      ggplot2::geom_step(ggplot2::aes(y = cumulative), linewidth = 0.9) +
+    p <- ggplot2::ggplot(curve, ggplot2::aes(x = .data$month_end)) +
+      ggplot2::geom_step(ggplot2::aes(y = .data$cumulative), linewidth = 0.9) +
       ggplot2::geom_hline(yintercept = curve$target[1], linetype = 'dashed',
                           na.rm = TRUE) +
       ggplot2::labs(x = NULL, y = 'Cumulative subjects at baseline visit',
